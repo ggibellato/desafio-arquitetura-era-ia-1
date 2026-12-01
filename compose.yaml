@@ -15,9 +15,34 @@ services:
       app:
         condition: service_healthy
 
+  gateway:
+    image: ghcr.io/berriai/litellm:v1.102.1
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
+    volumes:
+      - ./gateway/config.yaml:/etc/litellm/config.yaml:ro
+    environment:
+      # As chaves dos providers vivem só aqui (EXERCICIO.md:238).
+      FAKE_OPENAI_KEY: ${FAKE_OPENAI_KEY}
+      FAKE_ANTHROPIC_KEY: ${FAKE_ANTHROPIC_KEY}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+    depends_on:
+      provider-fake:
+        condition: service_healthy
+
   app:
     build: ./app
+    # Até a Etapa 9 as features fora do piloto ainda chamam o provider direto e
+    # precisam das chaves do .env; elas saem do app antes da tag v2-decoupled.
     env_file: .env
+    environment:
+      GATEWAY_URL: http://gateway:4000
+      GATEWAY_API_KEY: ${LITELLM_MASTER_KEY}
     volumes:
       - ./data:/data:ro
     healthcheck:
@@ -27,4 +52,6 @@ services:
       retries: 20
     depends_on:
       provider-fake:
+        condition: service_healthy
+      gateway:
         condition: service_healthy

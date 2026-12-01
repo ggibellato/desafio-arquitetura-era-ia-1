@@ -1,0 +1,43 @@
+# Configuração do AI Gateway (LiteLLM Proxy, ghcr.io/berriai/litellm:v1.102.1).
+#
+# A aplicação só conhece os nomes lógicos (model_name), um por feature, e uma
+# chave do próprio gateway. Modelo físico, endereço e chave de cada provider
+# ficam só aqui; as chaves vêm do ambiente do serviço gateway, nunca escritas
+# neste arquivo. Para trocar o modelo de uma capacidade: mude `model` aqui e
+# reinicie só o gateway (docker compose restart gateway).
+#
+# Decisões: docs/adr/0002-gateway-litellm-na-frente-dos-providers.md e
+# docs/adr/0003-capacidades-logicas.md.
+
+model_list:
+  # F1 Classificar ticket
+  - model_name: ticket-classification
+    litellm_params:
+      model: openai/gpt-fake-large
+      api_base: http://provider-fake:8090/openai/v1
+      api_key: os.environ/FAKE_OPENAI_KEY
+
+  # F2 Sugerir resposta
+  - model_name: reply-suggestion
+    litellm_params:
+      model: anthropic/claude-fake-large
+      api_base: http://provider-fake:8090/anthropic
+      api_key: os.environ/FAKE_ANTHROPIC_KEY
+
+  # F3 Relatório de temas
+  - model_name: topics-report
+    litellm_params:
+      model: anthropic/claude-fake-large
+      api_base: http://provider-fake:8090/anthropic
+      api_key: os.environ/FAKE_ANTHROPIC_KEY
+
+  # F4 Extrair dados do pedido
+  - model_name: order-extraction
+    litellm_params:
+      model: openai/gpt-fake-large
+      api_base: http://provider-fake:8090/openai/v1
+      api_key: os.environ/FAKE_OPENAI_KEY
+
+general_settings:
+  # Até a Etapa 11 a aplicação usa a chave mestra; depois, uma chave virtual.
+  master_key: os.environ/LITELLM_MASTER_KEY
