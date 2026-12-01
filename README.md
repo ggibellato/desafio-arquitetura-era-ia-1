@@ -15,6 +15,17 @@ curl -s localhost:8000/health
 
 A porta de entrada é a borda (`edge`, nginx) em `http://localhost:8000`. O provider simulado fica em `http://localhost:8090`, com os endpoints de administração (`/admin/failures`, `/admin/calls`, `/admin/reset`). A aplicação (`app:8080`) só é acessível dentro da rede do compose.
 
+### Testes de caracterização
+
+Fixam o comportamento da aplicação recebida (tag `v1-coupled`) pela API HTTP, pela borda: status, `Content-Type` e o corpo inteiro das 4 features, com casos de erro de entrada. Com o ambiente no ar, num venv com Python 3.12:
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate && pip install -r tests/requirements.txt
+pytest tests/characterization -q
+```
+
+A suíte começa com um `POST /admin/reset` no provider simulado (modo normal). Para apontar para outro endereço, use `HELPDESK_URL` (padrão `http://localhost:8000`) e `PROVIDER_URL` (padrão `http://localhost:8090`). As respostas longas (sugestão da F2 e relatório de um dia da F3) ficam gravadas em `tests/characterization/esperado/`.
+
 Atalhos opcionais para o dia a dia, em [`scripts/ambiente.sh`](scripts/ambiente.sh) (bash; requer `docker compose` e `curl`, e `python3` só para formatar o `/admin/calls`):
 
 | Comando | O que faz |
