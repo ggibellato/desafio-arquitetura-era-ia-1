@@ -2,7 +2,7 @@
 
 Solução do desafio *"Da integração frágil à arquitetura resiliente: IA em produção num helpdesk"* (módulo Arquitetura na Era da IA). O enunciado completo continua no repositório base: <https://github.com/devfullcycle/desafio-arquitetura-era-ia-1>.
 
-> README em construção. As seções obrigatórias que ainda faltam (Visão geral, Métrica, tabelas de capacidades e de fallback, Fluxos, Troca de modelo, Roteiro de governança e Mapa de decisões) entram à medida que cada decisão for tomada e provada.
+> README em construção. As seções obrigatórias que ainda faltam (Visão geral, tabelas de capacidades e de fallback, Fluxos, Troca de modelo, Roteiro de governança e Mapa de decisões) entram à medida que cada decisão for tomada e provada.
 
 ## Como rodar
 
@@ -26,6 +26,23 @@ pytest tests/characterization -q
 
 A suíte começa com um `POST /admin/reset` no provider simulado (modo normal). Para apontar para outro endereço, use `HELPDESK_URL` (padrão `http://localhost:8000`) e `PROVIDER_URL` (padrão `http://localhost:8090`). As respostas longas (sugestão da F2 e relatório de um dia da F3) ficam gravadas em `tests/characterization/esperado/`.
 
+### Métrica de acoplamento
+
+Mede qualquer `app/helpdesk/` com a régua do requisito 3 e grava `metrics/results/<nome>.csv` (`component,ca,ce,i,a,d`) e `metrics/results/<nome>.png` (gráfico A × I com a Main Sequence). O código medido é lido com `ast`, sem ser importado.
+
+```bash
+pip install -r metrics/requirements.txt
+python metrics/coupling.py app/helpdesk --name main
+```
+
+Para medir uma tag, rode o script desta branch sobre um checkout dela:
+
+```bash
+git worktree add ../v1 v1-coupled
+python metrics/coupling.py ../v1/app/helpdesk --name v1-coupled
+git diff --exit-code metrics/results/v1-coupled.csv   # sem diferença: a medição versionada é reprodutível
+```
+
 Atalhos opcionais para o dia a dia, em [`scripts/ambiente.sh`](scripts/ambiente.sh) (bash; requer `docker compose` e `curl`, e `python3` só para formatar o `/admin/calls`):
 
 | Comando | O que faz |
@@ -48,6 +65,31 @@ scripts/ambiente.sh falha openai error_500
 scripts/ambiente.sh chamar F1
 scripts/ambiente.sh calls 10
 ```
+
+## Métrica
+
+Main Sequence (Robert C. Martin), com a régua fixa do requisito 3 e as regras de leitura do [ADR 0001](docs/adr/0001-leitura-da-metrica.md). Zona de dor: A < 0,5, I < 0,5 e D ≥ 0,5 ao mesmo tempo.
+
+### v1-coupled
+
+![Main Sequence da v1-coupled](metrics/results/v1-coupled.png)
+
+| Componente | Ca | Ce | I | A | D | Zona de dor? |
+|---|---|---|---|---|---|---|
+| `config` | 6 | 0 | 0,00 | 0,00 | 1,00 | **sim** |
+| `schemas` | 5 | 0 | 0,00 | 0,00 | 1,00 | **sim** |
+| `llm` | 4 | 1 | 0,20 | 0,00 | 0,80 | **sim** |
+| `tickets` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (I não é < 0,5) |
+| `classification`, `extraction`, `suggestion` | 1 | 3 | 0,75 | 0,00 | 0,25 | não |
+| `report` | 1 | 4 | 0,80 | 0,00 | 0,20 | não |
+| `main` | 0 | 5 | 1,00 | 0,00 | 0,00 | não |
+
+Fonte: [`metrics/results/v1-coupled.csv`](metrics/results/v1-coupled.csv). Leitura:
+
+- Nenhuma classe abstrata em toda a aplicação (A = 0 em todos): as features dependem de coisas concretas, sem nenhum contrato no meio.
+- `llm` está na zona de dor e é o problema central: quatro features dependem dele, e ele concentra o provider, o SDK e o formato de cada API. Qualquer troca de provider ou de SDK passa por ele e se propaga para as features. É o componente que vai chamar o gateway, por isso não pode ser declarado exceção (EXERCICIO.md:213).
+- `config` está na zona de dor porque todas as features e o `llm` leem dele nome de provider e de modelo, o detalhe mais volátil do sistema. Não é "estável por natureza": muda a cada troca de modelo (Dor 4).
+- `schemas` está na zona pela fórmula: são os tipos de entrada e saída da API (modelos pydantic), concretos e importados por quase todos. Está declarado como estável por natureza no ADR 0001: só muda se o contrato externo mudar.
 
 ## Diagnóstico da v1
 
