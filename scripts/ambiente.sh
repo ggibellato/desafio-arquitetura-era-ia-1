@@ -10,6 +10,10 @@
 #   scripts/ambiente.sh falha PROVIDER MODO [MODELO] liga um modo de falha no provider simulado
 #                                                    ex.: scripts/ambiente.sh falha openai error_500 gpt-fake-large
 #   scripts/ambiente.sh logs [SERVIÇO]               últimas linhas de log (padrão: app)
+#   scripts/ambiente.sh chamar F1|F2|F4 [TEXTO]      chama a feature pela borda (padrão: ticket TK-00042 do enunciado)
+#   scripts/ambiente.sh chamar F3 [INICIO] [FIM]     relatório de temas pela borda (padrão: só 2026-08-01;
+#                                                    o mês inteiro é 2026-08-01 2026-08-31)
+#   Variável opcional: TICKET_ID (padrão TK-00042). Mostra status, primeiro byte, total e corpo.
 #
 # "subir" é só um atalho para o comando oficial:
 #   cp .env.example .env && docker compose up -d --build --wait
@@ -22,7 +26,7 @@ BORDA="${BORDA_URL:-http://localhost:8000}"
 PROVIDER="${PROVIDER_URL:-http://localhost:8090}"
 cd "$RAIZ"
 
-uso() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+uso() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 saude() {
   local nome="$1" url="$2" codigo
@@ -81,6 +85,36 @@ falha() {
   echo
 }
 
+json_texto() {  # escapa \ e " para caber numa string JSON
+  local t="${1//\\/\\\\}"
+  printf '%s' "${t//\"/\\\"}"
+}
+
+chamar() {
+  local feature="${1:-}" rota corpo
+  local texto="Meu pedido #481516 não chegou e já passou do prazo, urgente"
+  case "$feature" in
+    F1|f1) rota=/tickets/classification ;;
+    F2|f2) rota=/tickets/reply-suggestion ;;
+    F4|f4) rota=/tickets/extraction ;;
+    F3|f3) rota=/reports/topics ;;
+    *) uso; exit 2 ;;
+  esac
+  if [[ "$rota" == /reports/topics ]]; then
+    local inicio="${2:-2026-08-01}" fim="${3:-${2:-2026-08-01}}"
+    corpo="{\"start\": \"$inicio\", \"end\": \"$fim\"}"
+  else
+    [[ -n "${2:-}" ]] && texto="$2"
+    corpo="{\"ticket_id\": \"${TICKET_ID:-TK-00042}\", \"text\": \"$(json_texto "$texto")\"}"
+  fi
+  echo "POST $BORDA$rota"
+  echo "$corpo"
+  echo "---"
+  # -N: sem buffer no cliente, para enxergar o texto chegando aos poucos se a resposta for em streaming
+  curl -sN -X POST "$BORDA$rota" -H "Content-Type: application/json" -d "$corpo" \
+    -w '\n---\nstatus=%{http_code} primeiro_byte=%{time_starttransfer}s total=%{time_total}s\n'
+}
+
 case "${1:-}" in
   subir)  subir ;;
   status) status ;;
@@ -89,6 +123,7 @@ case "${1:-}" in
   calls)  shift; calls "$@" ;;
   falha)  shift; falha "$@" ;;
   logs)   docker compose logs --tail 60 "${2:-app}" ;;
+  chamar) shift; chamar "$@" ;;
   ""|-h|--help|ajuda) uso ;;
   *) uso; exit 2 ;;
 esac

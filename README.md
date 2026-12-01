@@ -26,6 +26,17 @@ Atalhos opcionais para o dia a dia, em [`scripts/ambiente.sh`](scripts/ambiente.
 | `scripts/ambiente.sh calls [N]` | últimas N chamadas do `/admin/calls`, em tabela |
 | `scripts/ambiente.sh falha PROVIDER MODO [MODELO]` | `POST /admin/failures` (ex.: `falha openai error_500 gpt-fake-large`) |
 | `scripts/ambiente.sh logs [SERVIÇO]` | últimas linhas de log (padrão: `app`) |
+| `scripts/ambiente.sh chamar F1\|F2\|F4 [TEXTO]` | chama a feature pela borda com o ticket `TK-00042` do enunciado (ou o texto dado; `TICKET_ID=...` troca o id) e mostra status, tempo até o primeiro byte, total e corpo |
+| `scripts/ambiente.sh chamar F3 [INICIO] [FIM]` | relatório de temas pela borda (padrão: só `2026-08-01`; o mês é `2026-08-01 2026-08-31`) |
+
+Exemplo, derrubando um provider e conferindo para onde as chamadas foram:
+
+```bash
+scripts/ambiente.sh reset
+scripts/ambiente.sh falha openai error_500
+scripts/ambiente.sh chamar F1
+scripts/ambiente.sh calls 10
+```
 
 ## Diagnóstico da v1
 
