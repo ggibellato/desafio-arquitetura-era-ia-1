@@ -112,6 +112,43 @@ Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O
 - `adapters.gateway` e `tickets` ficam na fronteira (I = 0,50, D = 0,50) por natureza: só `main` os monta e cada um só depende da porta que implementa. Não foram acrescentados imports para baixar esse número.
 - As features subiram de D 0,20–0,25 para 0,33 com uma dependência melhor (uma abstração no lugar de dois módulos concretos e voláteis). O critério de pronto é a zona de dor, não o D de cada componente (revisão 2 do plano).
 
+## Troca de modelo
+
+A aplicação só conhece o nome lógico de cada capacidade ([ADR 0003](docs/adr/0003-capacidades-logicas.md)); o modelo físico está só na configuração do gateway.
+
+1. **Arquivo:** [`gateway/config.yaml`](gateway/config.yaml).
+2. **O que alterar:** no bloco da capacidade (`model_name`), a linha `model:` de `litellm_params`. Exemplo, a classificação passando para o modelo pequeno do mesmo provider:
+
+   ```yaml
+     - model_name: ticket-classification
+       litellm_params:
+         model: openai/gpt-fake-mini        # antes: openai/gpt-fake-large
+         api_base: http://provider-fake:8090/openai/v1
+         api_key: os.environ/FAKE_OPENAI_KEY
+   ```
+
+   Para mudar também de provider, troque juntas as três linhas: `model` (`anthropic/claude-fake-...`), `api_base` (`http://provider-fake:8090/anthropic`) e `api_key` (`os.environ/FAKE_ANTHROPIC_KEY`).
+3. **Comando:** reiniciar só o gateway.
+
+   ```bash
+   docker compose restart gateway
+   ```
+
+Para conferir:
+
+```bash
+docker inspect -f '{{.State.StartedAt}}' $(docker compose ps -q app)   # anote antes da troca
+curl -s -X POST localhost:8090/admin/reset
+scripts/ambiente.sh chamar F1
+curl -s "localhost:8090/admin/calls?last=1"                            # "model": "gpt-fake-mini"
+docker inspect -f '{{.State.StartedAt}}' $(docker compose ps -q app)   # igual: o app não foi reiniciado nem reconstruído
+```
+
+O que saber antes de trocar:
+
+- **Janela durante o reinício.** Enquanto o gateway reinicia, as features que chamam modelo respondem `500` pela borda (medido em três trocas: de 6 a 8 respostas `500` seguidas, durante 7 a 9 s, até o gateway voltar a responder). Faça a troca fora do horário de pico ou aceite essa janela; o tratamento de falha do gateway por feature entra com as decisões de resiliência e de modo de execução.
+- **Trocar por configuração não é trocar sem consequência.** Com `order-extraction` apontando para `gpt-fake-mini`, a suíte de caracterização reprova no ticket que tem uma nota fiscal antes do pedido: o `mini` devolve o número da nota no lugar do pedido, e a resposta continua com formato válido. A troca é barata de fazer; a qualidade de cada modelo em cada tarefa precisa ser conferida antes (a suíte e o `/admin/calls` são o jeito de fazer isso).
+
 ## Diagnóstico da v1
 
 Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
