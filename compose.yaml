@@ -37,9 +37,7 @@ services:
 
   app:
     build: ./app
-    # Até a Etapa 9 as features fora do piloto ainda chamam o provider direto e
-    # precisam das chaves do .env; elas saem do app antes da tag v2-decoupled.
-    env_file: .env
+    # Sem env_file: as chaves dos providers não chegam ao app; ele só conhece o gateway.
     environment:
       GATEWAY_URL: http://gateway:4000
       GATEWAY_API_KEY: ${LITELLM_MASTER_KEY}

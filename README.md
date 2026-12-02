@@ -91,9 +91,30 @@ Fonte: [`metrics/results/v1-coupled.csv`](metrics/results/v1-coupled.csv). Leitu
 - `config` está na zona de dor porque todas as features e o `llm` leem dele nome de provider e de modelo, o detalhe mais volátil do sistema. Não é "estável por natureza": muda a cada troca de modelo (Dor 4).
 - `schemas` está na zona pela fórmula: são os tipos de entrada e saída da API (modelos pydantic), concretos e importados por quase todos. Está declarado como estável por natureza no ADR 0001: só muda se o contrato externo mudar.
 
+### v2-decoupled
+
+![Main Sequence da v2-decoupled](metrics/results/v2-decoupled.png)
+
+| Componente | Ca | Ce | I | A | D | Zona de dor? |
+|---|---|---|---|---|---|---|
+| `ports` | 6 | 0 | 0,00 | 1,00 | 0,00 | não |
+| `schemas` | 5 | 0 | 0,00 | 0,00 | 1,00 | sim, exceção declarada (ADR 0001) |
+| `adapters.gateway` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) |
+| `tickets` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) |
+| `classification`, `extraction`, `report`, `suggestion` | 1 | 2 | 0,67 | 0,00 | 0,33 | não |
+| `main` | 0 | 7 | 1,00 | 0,00 | 0,00 | não |
+
+Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O caminho até aqui (plano, piloto, revisões e o handoff para o agente) está em [`docs/refactoring-plan.md`](docs/refactoring-plan.md). Leitura:
+
+- `config` e `llm`, os dois componentes que puxavam a v1 para a zona de dor, deixaram de existir. As features dependem só de `ports` (o que precisam de um modelo e da base de tickets) e de `schemas`.
+- `ports` concentra os dependentes (Ca = 6) e é totalmente abstrata (A = 1): fica sobre a Main Sequence, como deve ficar quem é estável.
+- O código que chama o gateway mora só em `adapters.gateway` (SDK `openai` com `max_retries=0`, timeout explícito e `max_tokens` de 2000, o mesmo limite da v1), e só o ponto de composição (`main`) o importa. `tickets` é o adaptador de leitura do arquivo de tickets.
+- `adapters.gateway` e `tickets` ficam na fronteira (I = 0,50, D = 0,50) por natureza: só `main` os monta e cada um só depende da porta que implementa. Não foram acrescentados imports para baixar esse número.
+- As features subiram de D 0,20–0,25 para 0,33 com uma dependência melhor (uma abstração no lugar de dois módulos concretos e voláteis). O critério de pronto é a zona de dor, não o D de cada componente (revisão 2 do plano).
+
 ## Diagnóstico da v1
 
-Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`.
+Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
 
 Antes das dores, um fato que explica várias delas: o app cria os clientes dos SDKs sem configurar timeout nem retries (`app/helpdesk/llm.py:8-9`), então valem os padrões dos pacotes instalados na imagem (`openai 3.19.0` e `anthropic 1.8.0`, arquivo `_constants.py` de cada um):
 

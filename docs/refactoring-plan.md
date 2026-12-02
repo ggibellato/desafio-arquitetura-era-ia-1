@@ -162,4 +162,103 @@ Registro do que mudou neste plano e por quê, com base no piloto e nas mediçõe
 
 ## Handoff para o agente
 
-A preencher na Etapa 9: o que foi entregue ao agente (este plano, o critério de pronto, os comandos da suíte e da métrica, as restrições e o que ele não pode tocar), como cada passo foi aceito ou rejeitado pela suíte e pela métrica, e os casos de rejeição ou correção.
+### Quem e como
+
+- **Agente:** um subagente do Claude Code (escolha do usuário), iniciado com um único texto de handoff. Ele não via a conversa que produziu o plano, só o que está abaixo, e não podia fazer commit, tag nem push.
+- **Escopo entregue:** migrar `suggestion`, `extraction` e `report` para a porta, eliminar `llm` e `config` com injeção a partir de `main`, pôr `tickets` atrás de uma porta de leitura (Revisão 3), tirar o `env_file` do serviço `app` e o SDK `anthropic` de `app/requirements.txt`.
+- **Fora do alcance dele:** `tests/`, `provider-fake/`, `edge/`, `data/`, `gateway/`, `metrics/`, `docs/`, `scripts/`, `.env.example`, `README.md`.
+- **Juízes:** a suíte de caracterização (comportamento) e o script de métrica (estrutura), mais os greps e o ambiente do container (gateway de fato). O relatório do agente não foi aceito como prova: tudo foi rodado de novo, de forma independente, antes de aceitar.
+
+<details>
+<summary>Texto literal do handoff</summary>
+
+````markdown
+# Handoff: refatoração da v1 para a v2-decoupled (F2, F3, F4 e remoção de llm/config)
+
+Repositório (raiz): /home/gleison/dev/fullcycle-mba-ai/material-do-curso/desafios/Da integração frágil à arquitetura resiliente IA em produção num helpdesk/desafio-arquitetura-era-ia-1
+Ponto de partida: commit 236d663 (piloto concluído). O ambiente docker compose já está no ar.
+
+## Contexto em 5 linhas
+Helpdesk FastAPI em app/helpdesk/ com 4 features que chamam LLMs. Um AI Gateway (LiteLLM, serviço `gateway`) já está no compose com 4 capacidades lógicas. O piloto já migrou a F1 (`classification.py`) para depender da porta `TextGenerator` (`ports.py`); o adaptador `adapters/gateway.py` (`GatewayTextGenerator`, SDK openai com max_retries=0) é montado em `main.py`, o ponto de composição. As outras 3 features ainda usam `llm.py` + `config.py` e chamam o provider direto. Leia `docs/refactoring-plan.md` (alvos, estratégia, critério de pronto, revisões 1–3) antes de começar; o piloto é o modelo a copiar.
+
+## O que fazer
+1. Migrar para a porta, como foi feito em `classification.py`:
+   - `suggestion.py` → capacidade `reply-suggestion`, tarefa `suggest`
+   - `extraction.py` → capacidade `order-extraction`, tarefa `extract`
+   - `report.py` → capacidade `topics-report`, tarefa `topics` (lotes de 150, um depois do outro, como hoje)
+   Cada feature recebe o `TextGenerator` por parâmetro e conhece só o nome lógico da sua capacidade.
+2. Eliminar `llm.py` e `config.py` (decisão do plano: "eliminar e injetar"):
+   - `main.py` lê o ambiente (`GATEWAY_URL`, `GATEWAY_API_KEY`) e injeta; o caminho do arquivo de tickets também é decidido em `main.py` (hoje `/data/tickets.jsonl`).
+   - Cada constante vai para quem a usa (ex.: tamanho do lote para `report.py`).
+   - Hoje a v1 manda `max_tokens=2000` nas chamadas Anthropic (F2, F3). Se for necessário manter isso, configure no adaptador/na composição, sem mudar a assinatura da porta.
+3. `tickets.py`: ao perder `config`, ele vira folha concreta e cai na zona de dor. O plano (Revisão 3) define a saída: uma porta de leitura de tickets em `ports.py` (ex.: `TicketSource(Protocol)` com `in_period(start, end)`), `report.py` depende dessa porta, `tickets.py` a implementa e `main.py` monta e injeta.
+4. `compose.yaml`: no serviço `app`, remover `env_file: .env` (as chaves dos providers não podem chegar ao app). Manter o bloco `environment` com `GATEWAY_URL` e `GATEWAY_API_KEY`. Não mexer nos outros serviços.
+5. `app/requirements.txt`: remover o SDK que deixar de ser usado (anthropic). Não mudar versões.
+
+## Restrições (não negociáveis)
+- Não alterar: `tests/` (a suíte de caracterização é o juiz e precisa ficar idêntica), `provider-fake/`, `edge/`, `data/`, `gateway/`, `metrics/`, `docs/`, `scripts/`, `.env.example`, `README.md`.
+- O comportamento externo não muda: mesmas rotas, mesmos corpos, mesmos status (inclusive o 422 "A data inicial é posterior à data final" e o 502 de valores fora do permitido).
+- Nenhum nome de modelo físico (`gpt-fake-*`, `claude-fake-*`), chave de provider ou URL do `provider-fake` em `app/`.
+- Só `main.py` importa `adapters.gateway`; nenhuma feature importa o adaptador.
+- Não acrescentar import, classe ou módulo só para mexer na métrica: a estrutura tem de se justificar pelo design.
+- Não fazer commit, tag, push nem alterar o histórico git. Não apagar volumes do docker.
+
+## Como saber se ficou pronto (rode e cole a saída no relatório)
+1. `docker compose up -d --build --wait` (rebuild do app; precisa subir saudável).
+2. `.venv/bin/python -m pytest tests/characterization -q` → 15 passed.
+3. `.venv/bin/python metrics/coupling.py app/helpdesk --name agente --out .testes/metrica` → nenhum componente com A < 0,5, I < 0,5 e D ≥ 0,5 ao mesmo tempo, exceto `schemas`.
+4. `grep -rnE "gpt-fake|claude-fake|FAKE_OPENAI_KEY|FAKE_ANTHROPIC_KEY|sk-fake-openai|sk-ant-fake|provider-fake" app/` → vazio.
+5. `docker compose exec -T app env | grep -i fake` → vazio.
+
+## Relatório que espero de volta
+- Lista de arquivos criados, alterados e removidos, com uma linha de porquê cada.
+- A saída literal dos 5 comandos acima.
+- A tabela da métrica (saída do script).
+- Qualquer desvio deste handoff, dúvida ou coisa que você não conseguiu fazer, dito com clareza (não esconda falha).
+````
+
+</details>
+
+### O que o agente entregou
+
+| Arquivo | Mudança |
+|---|---|
+| `ports.py` | + `TicketSource(Protocol)` com `in_period(start, end)` |
+| `suggestion.py`, `extraction.py`, `report.py` | recebem `TextGenerator` (e `report`, também `TicketSource`); cada uma conhece só a sua capacidade; `TICKETS_PER_CALL` foi para `report` |
+| `tickets.py` | `JsonlTicketSource(TicketSource)`, caminho do arquivo injetado |
+| `adapters/gateway.py` | + `max_output_tokens`, enviado como `max_tokens` |
+| `main.py` | ponto de composição: lê `GATEWAY_URL`/`GATEWAY_API_KEY`, monta `GatewayTextGenerator` e `JsonlTicketSource` e injeta nas 4 rotas |
+| `llm.py`, `config.py` | removidos |
+| `compose.yaml` | serviço `app` sem `env_file` |
+| `app/requirements.txt` | sem `anthropic` |
+
+### Como cada critério de pronto foi julgado (rodado por nós, depois do agente)
+
+| Critério | Comando | Resultado |
+|---|---|---|
+| Comportamento | `pytest tests/characterization -q`; `git diff v1-coupled -- tests/characterization` | 15 passed; diff vazio |
+| Métrica | `python metrics/coupling.py app/helpdesk --name v2-decoupled` | nenhum componente na zona de dor exceto `schemas`; `llm` e `config` sumiram |
+| Componente único | imports de cada componente | só `main` importa `adapters.gateway` |
+| Gateway de fato | greps em `app/`; `docker compose exec app env`; `docker compose config`; `/admin/calls` + log do gateway após `/admin/reset` | sem nomes físicos, chaves ou `provider-fake` em `app/`; sem chaves no container nem na definição efetiva do `app`; toda chamada passou pelo gateway; só modelos `large`, as 4 tarefas |
+
+### Correções e desvios
+
+- **Desvio aceito: `max_tokens=2000` em todas as capacidades.** O agente declarou que passou a mandar o limite também em F1 e F4, que na v1 não mandavam. Analisado antes de aceitar: o provider trunca em `max_tokens`, mas as saídas observadas são 11 (F1, F4), 606 (F2) e 360 (F3, um dia) tokens, e a suíte compara o corpo inteiro (a F2 palavra por palavra). Para F2 e F3 o pedido é idêntico ao da v1. Aceito pelo usuário por manter a porta e a composição sem nomes de capacidade; se o limite por capacidade for para o gateway, revisitar na Etapa 10.
+- **Correção de processo: trabalho órfão deixado pelo agente.** Para verificar, o agente pediu à F3 o ano inteiro e recebeu `504` da borda. Como na Dor 1 do diagnóstico, a aplicação continuou processando os lotes depois do `504` (o `/admin/calls` ganhava uma chamada `topics` a cada ~10 s). O serviço `app` foi reiniciado para interromper o trabalho, e o provider zerado antes de julgar. Lição para os próximos handoffs: proibir explicitamente períodos longos na F3 enquanto ela for síncrona.
+- **Não houve rejeição de código.** A primeira entrega passou em todos os critérios. Duas verificações locais estavam erradas e foram corrigidas (não afrouxadas): uma considerava o handoff "escrito" pelo texto provisório, e outra acusava a palavra `env_file` num comentário do `compose.yaml`; esta passou a conferir também a definição efetiva (`docker compose config`).
+
+### Medição da v2-decoupled
+
+| Componente | Ca | Ce | I | A | D | Zona de dor | D na v1 |
+|---|---|---|---|---|---|---|---|
+| `adapters.gateway` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) | — |
+| `classification` | 1 | 2 | 0,67 | 0,00 | 0,33 | não | 0,25 |
+| `extraction` | 1 | 2 | 0,67 | 0,00 | 0,33 | não | 0,25 |
+| `main` | 0 | 7 | 1,00 | 0,00 | 0,00 | não | 0,00 |
+| `ports` | 6 | 0 | 0,00 | 1,00 | 0,00 | não | — |
+| `report` | 1 | 2 | 0,67 | 0,00 | 0,33 | não | 0,20 |
+| `schemas` | 5 | 0 | 0,00 | 0,00 | 1,00 | sim (exceção, ADR 0001) | 1,00 |
+| `suggestion` | 1 | 2 | 0,67 | 0,00 | 0,33 | não | 0,25 |
+| `tickets` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) | 0,50 |
+
+`config` (D 1,00) e `llm` (D 0,80) deixaram de existir. As features dependem só de `ports` e `schemas`; `ports` concentra os dependentes (Ca = 6) e é totalmente abstrata (A = 1), sobre a reta. Critério de pronto atingido.

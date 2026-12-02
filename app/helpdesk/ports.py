@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Protocol
 
 
@@ -9,3 +10,13 @@ class TextGenerator(Protocol):
     """
 
     def complete(self, capability: str, task: str, content: str) -> str: ...
+
+
+class TicketSource(Protocol):
+    """O que o relatório precisa da base de tickets: os tickets de um período.
+
+    Cada ticket é um dict com pelo menos `id`, `text` e `created_at`. Quem
+    implementa decide de onde eles vêm (arquivo, banco, API); o relatório não sabe.
+    """
+
+    def in_period(self, start: date, end: date) -> list[dict]: ...
