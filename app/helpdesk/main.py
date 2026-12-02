@@ -2,13 +2,14 @@ import json
 import os
 from collections.abc import Iterator
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from . import classification, extraction, report, suggestion
 from .adapters.gateway import GatewayTextGenerator
+from .adapters.memory_tasks import InMemoryTaskRunner
 from .ports import ModelUnavailable
-from .schemas import Classification, OrderData, PeriodInput, TicketInput, TopicsReport
+from .schemas import Classification, OrderData, PeriodInput, TicketInput
 from .tickets import JsonlTicketSource
 
 # Ponto de composição: o único lugar que lê o ambiente e conhece os adaptadores
@@ -27,6 +28,10 @@ LONG_TIMEOUT_SECONDS = 25.0
 MAX_OUTPUT_TOKENS = 2000
 # Onde o volume ./data é montado no container do app (compose.yaml).
 TICKETS_FILE = "/data/tickets.jsonl"
+# F3 assíncrona (ADR 0011): quantos relatórios rodam ao mesmo tempo e de quanto em
+# quanto tempo o cliente deve consultar o status.
+MAX_REPORT_TASKS = 2
+RETRY_AFTER_SECONDS = 5
 
 
 def gateway_generator(timeout: float) -> GatewayTextGenerator:
@@ -41,6 +46,7 @@ def gateway_generator(timeout: float) -> GatewayTextGenerator:
 sync_generator = gateway_generator(SYNC_TIMEOUT_SECONDS)    # F1, F4
 long_generator = gateway_generator(LONG_TIMEOUT_SECONDS)    # F2, F3
 ticket_source = JsonlTicketSource(TICKETS_FILE)
+report_tasks = InMemoryTaskRunner(MAX_REPORT_TASKS)
 
 app = FastAPI(title="Helpdesk")
 
@@ -100,6 +106,38 @@ def extract_order_data(ticket: TicketInput) -> OrderData:
     return extraction.extract(ticket, sync_generator)
 
 
-@app.post("/reports/topics")
-def topics_report(period: PeriodInput) -> TopicsReport:
-    return report.topics(period, long_generator, ticket_source)
+@app.post("/reports/topics", status_code=202)
+def request_topics_report(period: PeriodInput) -> Response:
+    # Asynchronous Request-Reply (ADR 0010, ADR 0011): aceita na hora e processa
+    # fora da requisição. Erros de entrada continuam síncronos (422).
+    report.validate(period)
+
+    def work(progress) -> dict:
+        return report.topics(period, long_generator, ticket_source, progress).model_dump(mode="json")
+
+    task_id = report_tasks.submit(work)
+    return Response(status_code=202, headers={"Location": f"/reports/topics/status/{task_id}",
+                                              "Retry-After": str(RETRY_AFTER_SECONDS)})
+
+
+@app.get("/reports/topics/status/{task_id}", response_model=None)
+def topics_report_status(task_id: str) -> JSONResponse | RedirectResponse:
+    task = report_tasks.get(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Tarefa não encontrada")
+    if task["state"] == "done":
+        return RedirectResponse(f"/reports/topics/{task_id}", status_code=303)
+    body = {"state": task["state"]}
+    if task["total"] is not None:
+        body["progress"] = f"{task['done']}/{task['total']}"
+    if task["state"] == "failed":
+        body["reason"] = task["reason"]
+    return JSONResponse(body, headers={"Retry-After": str(RETRY_AFTER_SECONDS)} if task["state"] != "failed" else None)
+
+
+@app.get("/reports/topics/{task_id}")
+def topics_report_result(task_id: str) -> dict:
+    task = report_tasks.get(task_id)
+    if task is None or task["state"] != "done":
+        raise HTTPException(status_code=404, detail="Relatório não encontrado ou ainda não pronto")
+    return task["result"]

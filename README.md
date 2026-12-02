@@ -178,6 +178,35 @@ curl -s -X POST localhost:8000/tickets/extraction \
 
 Para medir o tempo pela borda: acrescente `-o /dev/null -w '%{http_code} %{time_total}s\n'` ao `curl`.
 
+### F3 Relatório de temas: assíncrono (Asynchronous Request-Reply)
+
+O pedido é aceito na hora; o relatório é processado fora da requisição e buscado depois. O painel consulta a URL de status no ritmo do `Retry-After` (não há callback).
+
+```bash
+# 1. Pedir o relatório do mês
+curl -s -i -X POST localhost:8000/reports/topics \
+  -H 'Content-Type: application/json' \
+  -d '{"start": "2026-08-01", "end": "2026-08-31"}'
+# HTTP/1.1 202 Accepted
+# location: /reports/topics/status/778549a1cd5f
+# retry-after: 5
+
+# 2. Consultar o status (repetir a cada Retry-After segundos)
+curl -s -i localhost:8000/reports/topics/status/778549a1cd5f
+# enquanto roda:   200 {"state": "running", "progress": "2400/5000"}
+# quando termina:  303 See Other, location: /reports/topics/778549a1cd5f
+# se falhar:       200 {"state": "failed", "progress": "0/5000", "reason": "Nenhum modelo de IA disponível para gerar o relatório. Peça de novo em instantes."}
+
+# 3. Buscar o resultado
+curl -s localhost:8000/reports/topics/778549a1cd5f
+# 200 {"start": "2026-08-01", "end": "2026-08-31", "total_tickets": 5000, "topics": [...]}
+```
+
+- O `POST` responde em ~20 ms (limite: 1 s). O mês (5.000 tickets, 34 lotes de 150) fica pronto em ~1,5 min: até 4 lotes rodam ao mesmo tempo, e o resultado é agregado na ordem dos lotes, então o mesmo período dá sempre o mesmo relatório ([ADR 0011](docs/adr/0011-estado-e-execucao-da-f3.md)).
+- Erros de entrada continuam síncronos: período invertido ou data inválida → `422` na hora. Id desconhecido → `404` no status e no resultado.
+- Sem nenhum `large` (a F3 não tem modelo fraco) ou com os dois providers fora: a tarefa vai para `failed` com o motivo; medido em ~11 s com os dois providers inteiros em `error_500`. Uma tarefa nunca fica presa em `running`: cada chamada tem prazo de 25 s na aplicação, e qualquer erro encerra a tarefa.
+- As tarefas vivem na memória da aplicação: um reinício do serviço `app` perde as que estavam em andamento (fora de escopo, EXERCICIO.md:299). Pedidos iguais criam tarefas diferentes (deduplicar também é fora de escopo).
+
 ## Tabela de capacidades
 
 A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir, cai para o equivalente do outro provider e, onde foi decidido, para um modelo fraco ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md), [ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
@@ -211,10 +240,10 @@ O que cada feature faz quando nenhum modelo `large` responde (os dois em falha),
 |---|---|---|---|---|
 | F1 Classificar ticket | responde com o `gpt-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "category", "priority"}` | o cliente está esperando; o `mini` classificou igual ao `large` em 40 de 40 tickets |
 | F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "suggestion"}` (texto mais curto) | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
-| F3 Relatório de temas | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
+| F3 Relatório de temas | falha explícita | `202` no pedido; depois a tarefa vai para `failed` | status: `{"state": "failed", "progress": "...", "reason": "Nenhum modelo de IA disponível para gerar o relatório. Peça de novo em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
 | F4 Extrair dados do pedido | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | automação sem revisão humana; o `mini` errou o número do pedido (formato válido) em 4 de 40 tickets e omitiu o produto em 12 |
 
-Se até o modelo fraco falhar, F1 e F2 também respondem `503` com o mesmo corpo. A comparação entre `large` e `mini` que sustenta a tabela é reproduzível com `python3 scripts/comparar_modelos.py` (cerca de 3 minutos; chama o provider simulado direto). Para conferir o comportamento:
+Se até o modelo fraco falhar, F1 e F2 também respondem `503` com o mesmo corpo. A F2, em streaming, dá o `503` antes de abrir o stream; um erro no meio dele vira `event: error`. A F3, assíncrona, aceita o pedido e a falha aparece no status da tarefa. A comparação entre `large` e `mini` que sustenta a tabela é reproduzível com `python3 scripts/comparar_modelos.py` (cerca de 3 minutos; chama o provider simulado direto). Para conferir o comportamento:
 
 ```bash
 scripts/ambiente.sh reset
