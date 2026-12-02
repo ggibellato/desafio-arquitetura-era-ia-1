@@ -14,6 +14,9 @@
 #   scripts/ambiente.sh chamar F3 [INICIO] [FIM]     relatório de temas pela borda (padrão: só 2026-08-01;
 #                                                    o mês inteiro é 2026-08-01 2026-08-31)
 #   Variável opcional: TICKET_ID (padrão TK-00042). Mostra status, primeiro byte, total e corpo.
+#   scripts/ambiente.sh gateway CHAVE [CAPACIDADE]   chama o gateway direto (rede interna, via container app)
+#                                                    com a chave virtual dada; padrão: ticket-classification
+#                                                    ex.: scripts/ambiente.sh gateway sk-roteiro-limite-0001
 #
 # "subir" é só um atalho para o comando oficial:
 #   cp .env.example .env && docker compose up -d --build --wait
@@ -26,7 +29,7 @@ BORDA="${BORDA_URL:-http://localhost:8000}"
 PROVIDER="${PROVIDER_URL:-http://localhost:8090}"
 cd "$RAIZ"
 
-uso() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+uso() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 saude() {
   local nome="$1" url="$2" codigo
@@ -115,6 +118,25 @@ chamar() {
     -w '\n---\nstatus=%{http_code} primeiro_byte=%{time_starttransfer}s total=%{time_total}s\n'
 }
 
+gateway() {
+  local chave="${1:-}" capacidade="${2:-ticket-classification}"
+  [[ -n "$chave" ]] || { uso; exit 2; }
+  # O gateway não é publicado no host: a chamada sai de dentro do container app.
+  docker compose exec -T app python - "$chave" "$capacidade" <<'PY'
+import json, sys, urllib.error, urllib.request
+chave, capacidade = sys.argv[1:3]
+corpo = {"model": capacidade, "messages": [{"role": "user", "content": "TASK: classify\nMeu pedido #481516 não chegou"}]}
+req = urllib.request.Request("http://gateway:4000/chat/completions", data=json.dumps(corpo).encode(),
+                             headers={"Authorization": "Bearer " + chave, "Content-Type": "application/json"})
+try:
+    with urllib.request.urlopen(req, timeout=60) as r:
+        print(f"status={r.status}", json.loads(r.read())["choices"][0]["message"]["content"])
+except urllib.error.HTTPError as e:
+    erro = json.loads(e.read() or b"{}").get("error", {})
+    print(f"status={e.code}", erro.get("message", "")[:160])
+PY
+}
+
 case "${1:-}" in
   subir)  subir ;;
   status) status ;;
@@ -124,6 +146,7 @@ case "${1:-}" in
   falha)  shift; falha "$@" ;;
   logs)   docker compose logs --tail 60 "${2:-app}" ;;
   chamar) shift; chamar "$@" ;;
+  gateway) shift; gateway "$@" ;;
   ""|-h|--help|ajuda) uso ;;
   *) uso; exit 2 ;;
 esac

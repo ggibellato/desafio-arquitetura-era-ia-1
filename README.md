@@ -56,6 +56,7 @@ Atalhos opcionais para o dia a dia, em [`scripts/ambiente.sh`](scripts/ambiente.
 | `scripts/ambiente.sh logs [SERVIÇO]` | últimas linhas de log (padrão: `app`) |
 | `scripts/ambiente.sh chamar F1\|F2\|F4 [TEXTO]` | chama a feature pela borda com o ticket `TK-00042` do enunciado (ou o texto dado; `TICKET_ID=...` troca o id) e mostra status, tempo até o primeiro byte, total e corpo |
 | `scripts/ambiente.sh chamar F3 [INICIO] [FIM]` | relatório de temas pela borda (padrão: só `2026-08-01`; o mês é `2026-08-01 2026-08-31`) |
+| `scripts/ambiente.sh gateway CHAVE [CAPACIDADE]` | chama o gateway direto com uma chave virtual, de dentro do container `app` (o gateway não é publicado no host); padrão `ticket-classification` |
 
 Exemplo, derrubando um provider e conferindo para onde as chamadas foram:
 
@@ -148,6 +149,47 @@ O que saber antes de trocar:
 
 - **Janela durante o reinício.** Enquanto o gateway reinicia, as features que chamam modelo respondem `500` pela borda (medido em três trocas: de 6 a 8 respostas `500` seguidas, durante 7 a 9 s, até o gateway voltar a responder). Faça a troca fora do horário de pico ou aceite essa janela; o tratamento de falha do gateway por feature entra com as decisões de resiliência e de modo de execução.
 - **Trocar por configuração não é trocar sem consequência.** Com `order-extraction` apontando para `gpt-fake-mini`, a suíte de caracterização reprova no ticket que tem uma nota fiscal antes do pedido: o `mini` devolve o número da nota no lugar do pedido, e a resposta continua com formato válido. A troca é barata de fazer; a qualidade de cada modelo em cada tarefa precisa ser conferida antes (a suíte e o `/admin/calls` são o jeito de fazer isso).
+
+## Roteiro de governança
+
+As chaves virtuais do gateway nascem na subida, sem passo manual: o serviço `gateway-init` roda uma vez, cria as que faltam com os valores fixos do `.env` e reaplica os limites declarados em [`gateway/init_keys.py`](gateway/init_keys.py) ([ADR 0004](docs/adr/0004-governanca-chaves-orcamento-e-limite.md), [ADR 0006](docs/adr/0006-inicializador-de-chaves.md)). O banco do gateway guarda as chaves e o gasto ([ADR 0005](docs/adr/0005-banco-do-gateway.md)).
+
+| Chave (`.env`) | Para quê | Orçamento | Limite de requisições | Capacidades |
+|---|---|---|---|---|
+| `HELPDESK_GATEWAY_KEY` | a aplicação (único uso) | US$ 50 a cada 30 dias ([ADR 0007](docs/adr/0007-teto-de-gasto-com-ia.md)) | 600 por minuto | as 4 |
+| `GOVERNANCE_BUDGET_KEY` | demonstrar a recusa por orçamento | US$ 0,0001 (menos que uma classificação, ~US$ 0,00015) | — | `ticket-classification` |
+| `GOVERNANCE_RPM_KEY` | demonstrar a recusa por limite | — | 2 por minuto | `ticket-classification` |
+
+O gateway não é publicado no host; `scripts/ambiente.sh gateway CHAVE` faz a chamada de dentro do container `app` e mostra o status e a resposta (ou a mensagem de erro do gateway). Com o ambiente no ar:
+
+```bash
+scripts/ambiente.sh reset                                   # /admin/calls vazio
+scripts/ambiente.sh calls                                   # (0 registro)
+
+# Orçamento: a 1ª passa (o gasto ainda é 0), a 2ª é recusada
+scripts/ambiente.sh gateway sk-roteiro-orcamento-0001       # status=200 {"category": ...}
+scripts/ambiente.sh calls                                   # (1 registro)
+scripts/ambiente.sh gateway sk-roteiro-orcamento-0001       # status=429 Budget has been exceeded! ... Current cost: 0.0001475, Max budget: 0.0001
+scripts/ambiente.sh calls                                   # continua (1 registro): a recusa não chegou ao provider
+
+# Limite de requisições: 2 por minuto
+scripts/ambiente.sh gateway sk-roteiro-limite-0001          # status=200
+scripts/ambiente.sh gateway sk-roteiro-limite-0001          # status=200
+scripts/ambiente.sh calls                                   # (3 registros)
+scripts/ambiente.sh gateway sk-roteiro-limite-0001          # status=429 Rate limit exceeded for api_key ...
+scripts/ambiente.sh calls                                   # continua (3 registros)
+
+# O helpdesk continua funcionando com a chave dele
+scripts/ambiente.sh chamar F1                               # status=200
+```
+
+O que observar:
+
+- **As duas recusas são `429` do gateway e não aumentam o `/admin/calls`:** a requisição para antes de chegar ao provider.
+- **O orçamento é conferido antes da chamada, contra o gasto acumulado até ali.** A primeira requisição passa com gasto 0 e custa mais que o orçamento inteiro; só a seguinte é recusada. Um orçamento pode ser ultrapassado em até uma chamada: é um "pare de aceitar", não uma reserva de saldo.
+- **O gasto da chave de orçamento não volta a zero** (ela não tem período), nem com `/admin/reset` (que só limpa o provider) nem reiniciando o gateway: depois da primeira execução do roteiro, ela já começa recusando. Para repetir a sequência completa, suba do zero: `docker compose down -v && docker compose up -d --build --wait`.
+- O limite de requisições vale por janela de 1 minuto; espere um minuto para a chave voltar a aceitar.
+- O preço de cada modelo está declarado em `gateway/config.yaml` (`input_cost_per_token`, `output_cost_per_token`, da tabela do provider simulado). Sem ele, o gateway calcularia custo zero e nenhum orçamento estouraria.
 
 ## Diagnóstico da v1
 

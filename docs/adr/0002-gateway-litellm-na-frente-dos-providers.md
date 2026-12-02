@@ -28,17 +28,17 @@ cliente → edge (8000) → app (8080) → gateway (4000) → provider-fake (809
 
 - A configuração está em `gateway/config.yaml`, montada como somente leitura. As chaves dos providers são referenciadas como `os.environ/FAKE_OPENAI_KEY` e `os.environ/FAKE_ANTHROPIC_KEY` e chegam só ao ambiente do serviço `gateway`.
 - A aplicação fala com o gateway pelo endpoint compatível com OpenAI (`/chat/completions`), com o nome lógico no campo `model` (ADR 0003). Recebe `GATEWAY_URL` e `GATEWAY_API_KEY` pelo compose.
-- Autenticação da aplicação, por enquanto: a **chave mestra** do gateway (`LITELLM_MASTER_KEY`). Escolha do usuário, para manter a Etapa 7 pequena e cumprir o mínimo da `v2-decoupled` sem banco. Na Etapa 11 (governança), a aplicação passa a usar uma chave virtual com orçamento e limite, e esta seção é revista.
+- Autenticação da aplicação: na `v2-decoupled`, a **chave mestra** do gateway (`LITELLM_MASTER_KEY`), para cumprir o mínimo da tag sem banco. **Revisto em 2026-12-02:** a aplicação passou a usar uma chave virtual própria, com orçamento e limite (ADR 0004); a chave mestra ficou só com o `gateway-init` (ADR 0006).
 - O `app` só sobe depois do `gateway` saudável (`depends_on` com `condition: service_healthy`; healthcheck em `/health/liveliness`).
 
 ## Consequências
 
 - Melhor: modelo físico, endereço e chave de cada provider ficam num lugar só, fora da aplicação; trocar modelo vira mudar `gateway/config.yaml` e reiniciar só o `gateway`.
 - Pior: um serviço a mais no caminho de cada chamada, com seu próprio tempo de subida e seus próprios modos de falha.
-- Enquanto a aplicação usar a chave mestra, ela tem poder de administração no gateway (criar chaves, ler configuração). Aceito até a Etapa 11.
-- Sem banco, uma chave desconhecida é recusada com `400 "No connected db."` (o LiteLLM tenta procurá-la como chave virtual); sem chave, `401`. Nos dois casos a requisição não chega ao provider.
-- Chaves virtuais e orçamento exigem um banco (Postgres), que entra na Etapa 11 com ADR próprio.
-- Retries configurados no gateway e num SDK usado pela aplicação se multiplicam (EXERCICIO.md:246): a forma de a aplicação chamar o gateway é decidida na Etapa 8 com isso em vista.
+- Na `v2-decoupled`, a aplicação tinha poder de administração no gateway (chave mestra). Resolvido pelo ADR 0004.
+- Sem banco (como na `v2-decoupled`), uma chave desconhecida era recusada com `400 "No connected db."`; com o banco (ADR 0005), com `401`. Sem chave, `401`. Em todos os casos a requisição não chega ao provider.
+- Chaves virtuais e orçamento exigem um banco: Postgres, ADR 0005.
+- Retries configurados no gateway e num SDK usado pela aplicação se multiplicam (EXERCICIO.md:246): por isso o adaptador da aplicação usa o SDK `openai` com `max_retries=0` (plano de refatoração, revisão 1).
 
 ## Evidência
 
