@@ -6,49 +6,106 @@
 # neste arquivo. Para trocar o modelo de uma capacidade: mude `model` aqui e
 # reinicie só o gateway (docker compose restart gateway).
 #
-# Decisões: docs/adr/0002-gateway-litellm-na-frente-dos-providers.md e
-# docs/adr/0003-capacidades-logicas.md.
+# Cada capacidade tem um destino primário e um fallback técnico: o modelo
+# equivalente do outro provider (`<capacidade>-fallback`). Timeout, retry e
+# fallback moram aqui, e não na aplicação (ADR 0008).
+#
+# Decisões: docs/adr/0002 (gateway), 0003 (capacidades), 0008 (resiliência).
 
 model_list:
-  # F1 Classificar ticket
+  # F1 Classificar ticket: primário OpenAI, fallback Anthropic
   - model_name: ticket-classification
     litellm_params:
       model: openai/gpt-fake-large
       api_base: http://provider-fake:8090/openai/v1
       api_key: os.environ/FAKE_OPENAI_KEY
-      # US$ por token (provider-fake/README.md, tabela de Modelos)
-      input_cost_per_token: 0.0000025
+      timeout: 5                       # s por tentativa (normal: ~1,1 s)
+      max_retries: 0                   # o retry é do roteador (router_settings), não do cliente interno
+      input_cost_per_token: 0.0000025  # US$ por token (provider-fake/README.md, tabela de Modelos)
       output_cost_per_token: 0.00001
+  - model_name: ticket-classification-fallback
+    litellm_params:
+      model: anthropic/claude-fake-large
+      api_base: http://provider-fake:8090/anthropic
+      api_key: os.environ/FAKE_ANTHROPIC_KEY
+      timeout: 5
+      max_retries: 0
+      input_cost_per_token: 0.000003
+      output_cost_per_token: 0.000015
 
-  # F2 Sugerir resposta
+  # F2 Sugerir resposta: primário Anthropic, fallback OpenAI
   - model_name: reply-suggestion
     litellm_params:
       model: anthropic/claude-fake-large
       api_base: http://provider-fake:8090/anthropic
       api_key: os.environ/FAKE_ANTHROPIC_KEY
-      # US$ por token (provider-fake/README.md, tabela de Modelos)
+      timeout: 20                      # s por tentativa (normal, sem streaming: ~16 s)
+      max_retries: 0
       input_cost_per_token: 0.000003
       output_cost_per_token: 0.000015
+  - model_name: reply-suggestion-fallback
+    litellm_params:
+      model: openai/gpt-fake-large
+      api_base: http://provider-fake:8090/openai/v1
+      api_key: os.environ/FAKE_OPENAI_KEY
+      timeout: 20
+      max_retries: 0
+      input_cost_per_token: 0.0000025
+      output_cost_per_token: 0.00001
 
-  # F3 Relatório de temas
+  # F3 Relatório de temas: primário Anthropic, fallback OpenAI
   - model_name: topics-report
     litellm_params:
       model: anthropic/claude-fake-large
       api_base: http://provider-fake:8090/anthropic
       api_key: os.environ/FAKE_ANTHROPIC_KEY
-      # US$ por token (provider-fake/README.md, tabela de Modelos)
+      timeout: 20                      # s por tentativa (normal: ~10 s por lote de 150 tickets)
+      max_retries: 0
       input_cost_per_token: 0.000003
       output_cost_per_token: 0.000015
+  - model_name: topics-report-fallback
+    litellm_params:
+      model: openai/gpt-fake-large
+      api_base: http://provider-fake:8090/openai/v1
+      api_key: os.environ/FAKE_OPENAI_KEY
+      timeout: 20
+      max_retries: 0
+      input_cost_per_token: 0.0000025
+      output_cost_per_token: 0.00001
 
-  # F4 Extrair dados do pedido
+  # F4 Extrair dados do pedido: primário OpenAI, fallback Anthropic
   - model_name: order-extraction
     litellm_params:
       model: openai/gpt-fake-large
       api_base: http://provider-fake:8090/openai/v1
       api_key: os.environ/FAKE_OPENAI_KEY
-      # US$ por token (provider-fake/README.md, tabela de Modelos)
+      timeout: 5
+      max_retries: 0
       input_cost_per_token: 0.0000025
       output_cost_per_token: 0.00001
+  - model_name: order-extraction-fallback
+    litellm_params:
+      model: anthropic/claude-fake-large
+      api_base: http://provider-fake:8090/anthropic
+      api_key: os.environ/FAKE_ANTHROPIC_KEY
+      timeout: 5
+      max_retries: 0
+      input_cost_per_token: 0.000003
+      output_cost_per_token: 0.000015
+
+router_settings:
+  # Por destino: 500 e 429 têm 1 retry (máx. 2 tentativas); timeout não repete
+  # o mesmo destino (máx. 1) e vai direto ao fallback. Vale para o primário e
+  # para o fallback técnico.
+  retry_policy:
+    InternalServerErrorRetries: 1
+    RateLimitErrorRetries: 1
+    TimeoutErrorRetries: 0
+  fallbacks:
+    - ticket-classification: [ticket-classification-fallback]
+    - reply-suggestion: [reply-suggestion-fallback]
+    - topics-report: [topics-report-fallback]
+    - order-extraction: [order-extraction-fallback]
 
 general_settings:
   # A chave mestra só é usada pelo gateway-init para criar as chaves virtuais

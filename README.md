@@ -113,6 +113,31 @@ Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O
 - `adapters.gateway` e `tickets` ficam na fronteira (I = 0,50, D = 0,50) por natureza: só `main` os monta e cada um só depende da porta que implementa. Não foram acrescentados imports para baixar esse número.
 - As features subiram de D 0,20–0,25 para 0,33 com uma dependência melhor (uma abstração no lugar de dois módulos concretos e voláteis). O critério de pronto é a zona de dor, não o D de cada componente (revisão 2 do plano).
 
+## Tabela de capacidades
+
+A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir e cai para o equivalente do outro provider ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
+
+| Capacidade | Feature | Modelo primário | Fallback técnico | Política com modelo fraco | Timeout por tentativa | Máximo de tentativas por destino |
+|---|---|---|---|---|---|---|
+| `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | a definir (política de fallback com modelo fraco) | 5 s | primário: 2 · fallback técnico: 2 |
+| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | a definir | 20 s | primário: 2 · fallback técnico: 2 |
+| `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | a definir | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
+| `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | a definir | 5 s | primário: 2 · fallback técnico: 2 |
+
+O "máximo de tentativas" vale para erro `500` e `429` (1 tentativa + 1 retry, respeitando o `Retry-After`). Em **timeout**, o gateway não repete o mesmo destino: faz 1 tentativa e vai direto ao fallback. Outros erros (`400`, `401`) não são repetidos. A aplicação não repete nada (SDK com `max_retries=0`).
+
+Para conferir (exemplo com a F1):
+
+```bash
+scripts/ambiente.sh reset
+scripts/ambiente.sh falha openai error_500 gpt-fake-large
+scripts/ambiente.sh chamar F1          # status=200
+scripts/ambiente.sh calls              # gpt-fake-large 500, gpt-fake-large 500, claude-fake-large 200
+scripts/ambiente.sh reset
+```
+
+Medido pela borda, com o primário da F1 em cada modo de falha: `error_500` → 200 em ~4 s (2 tentativas no primário); `error_429` → 200 em ~7,5 s (2 tentativas, com o `Retry-After` de 2 s); `timeout` → 200 em ~6 s (1 tentativa de 5 s no primário). O fallback técnico vai para o outro modelo `large`, que dá a mesma saída: a suíte de caracterização continua passando com o primário fora do ar.
+
 ## Troca de modelo
 
 A aplicação só conhece o nome lógico de cada capacidade ([ADR 0003](docs/adr/0003-capacidades-logicas.md)); o modelo físico está só na configuração do gateway.

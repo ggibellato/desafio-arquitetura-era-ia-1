@@ -34,7 +34,9 @@ services:
     image: ghcr.io/berriai/litellm:v1.102.1
     command: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
     volumes:
-      - ./gateway/config.yaml:/etc/litellm/config.yaml:ro
+      # A pasta, e não o arquivo: editores salvam criando um arquivo novo, e um bind
+      # mount de arquivo único continuaria apontando para o antigo (o restart falha).
+      - ./gateway:/etc/litellm:ro
     environment:
       # As chaves dos providers vivem só aqui (EXERCICIO.md:238).
       FAKE_OPENAI_KEY: ${FAKE_OPENAI_KEY}
@@ -59,7 +61,7 @@ services:
     image: ghcr.io/berriai/litellm:v1.102.1
     entrypoint: ["python", "/init/init_keys.py"]
     volumes:
-      - ./gateway/init_keys.py:/init/init_keys.py:ro
+      - ./gateway:/init:ro
     environment:
       GATEWAY_URL: http://gateway:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
