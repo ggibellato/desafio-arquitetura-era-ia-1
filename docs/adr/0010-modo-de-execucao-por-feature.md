@@ -29,7 +29,7 @@ Opções em cada feature: **síncrono** (uma requisição, uma resposta), **stre
 - **Alguém está esperando agora?** Sim, o cliente. **Cabe no orçamento de latência?** Sim: ~1,2 s pela borda, contra 3 s. **É consumível aos poucos?** Não: dois campos de valores fixos.
 - **Decisão:** síncrono. Streaming não teria o que entregar aos poucos; assíncrono faria o cliente esperar mais, com polling, por uma chamada de ~1 s.
 - **Contrato:** `POST /tickets/classification` → `200` `{"ticket_id", "category", "priority"}` (o contrato atual). Falha explícita: `503` `{"detail": ...}` (ADR 0009).
-- **Tempo:** com o primário travado, 1 tentativa de 5 s e fallback (ADR 0008): ~6 s, dentro dos 15 s.
+- **Tempo:** com o primário travado, 1 tentativa de 5 s e fallback (ADR 0008): ~6 s. A aplicação dá no máximo 12 s ao gateway, então a resposta (sucesso ou `503`) chega em até ~13 s pela borda, mesmo que o gateway não responda.
 
 ### F2 Sugerir resposta: streaming
 
@@ -55,7 +55,7 @@ Opções em cada feature: **síncrono** (uma requisição, uma resposta), **stre
 - **Alguém está esperando agora?** Uma automação, sem humano. **Cabe no orçamento de latência?** Sim: ~1,2 s, e a F4 não tem limite de tempo próprio além do geral (síncrona: até 15 s com o provider travado, nunca `504`). **É consumível aos poucos?** Não: um JSON curto que dispara uma ação.
 - **Decisão:** síncrono. Assíncrono pagaria estado e polling por uma chamada de ~1 s, sem ganho medido; a automação já tem como reagir à falha explícita (`503`) e reprocessar depois.
 - **Contrato:** `POST /tickets/extraction` → `200` `{"ticket_id", "order_number", "product"}` (o contrato atual). Falha explícita: `503` `{"detail": ...}` (ADR 0009).
-- **Tempo:** como a F1, ~6 s com o primário travado.
+- **Tempo:** como a F1: ~6 s com o primário travado e, no pior caso, `503` em até ~13 s pela borda.
 
 ## Consequências
 

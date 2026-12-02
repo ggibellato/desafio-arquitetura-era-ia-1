@@ -26,6 +26,14 @@ pytest tests/characterization -q
 
 A suíte começa com um `POST /admin/reset` no provider simulado (modo normal). Para apontar para outro endereço, use `HELPDESK_URL` (padrão `http://localhost:8000`) e `PROVIDER_URL` (padrão `http://localhost:8090`). As respostas longas (sugestão da F2 e relatório de um dia da F3) ficam gravadas em `tests/characterization/esperado/`.
 
+### Testes da `main`
+
+A suíte de caracterização é o registro do contrato antigo e não muda entre as tags `v1-coupled` e `v2-decoupled`. O que a `main` acrescentou (modos de execução, fallback, falha explícita e tempos) fica em `tests/main/`, também pela borda, usando os endpoints `/admin` do provider simulado para provocar falhas (cada teste zera o provider antes e depois):
+
+```bash
+pytest tests/main -q
+```
+
 ### Métrica de acoplamento
 
 Mede qualquer `app/helpdesk/` com a régua do requisito 3 e grava `metrics/results/<nome>.csv` (`component,ca,ce,i,a,d`) e `metrics/results/<nome>.png` (gráfico A × I com a Main Sequence). O código medido é lido com `ast`, sem ser importado.
@@ -112,6 +120,38 @@ Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O
 - O código que chama o gateway mora só em `adapters.gateway` (SDK `openai` com `max_retries=0`, timeout explícito e `max_tokens` de 2000, o mesmo limite da v1), e só o ponto de composição (`main`) o importa. `tickets` é o adaptador de leitura do arquivo de tickets.
 - `adapters.gateway` e `tickets` ficam na fronteira (I = 0,50, D = 0,50) por natureza: só `main` os monta e cada um só depende da porta que implementa. Não foram acrescentados imports para baixar esse número.
 - As features subiram de D 0,20–0,25 para 0,33 com uma dependência melhor (uma abstração no lugar de dois módulos concretos e voláteis). O critério de pronto é a zona de dor, não o D de cada componente (revisão 2 do plano).
+
+## Fluxos
+
+Como consumir cada feature pela borda (`http://localhost:8000`), no modo decidido no [ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md).
+
+### F1 Classificar ticket: síncrono
+
+```bash
+curl -s -X POST localhost:8000/tickets/classification \
+  -H 'Content-Type: application/json' \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}'
+# 200 {"ticket_id":"TK-00042","category":"delivery","priority":"high"}
+```
+
+- Modo normal: ~1,2 s (limite: 3 s).
+- Primário travado: ~6 s pelo fallback técnico. Os dois `large` travados: ~11 s pelo modelo fraco.
+- Sem nenhum modelo, ou com o gateway sem responder: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` em até ~13 s. A aplicação dá no máximo 12 s ao gateway em F1 e F4; borda, rede e requisição somam ~1 s.
+
+### F4 Extrair dados do pedido: síncrono
+
+```bash
+curl -s -X POST localhost:8000/tickets/extraction \
+  -H 'Content-Type: application/json' \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}'
+# 200 {"ticket_id":"TK-00042","order_number":"#481516","product":null}
+```
+
+- Modo normal: ~1,2 s. Primário travado: ~6 s pelo fallback técnico.
+- Sem nenhum `large`: `503` com o mesmo corpo da F1, sem chamar modelo fraco (ADR 0009); com os dois `large` travados, em ~11–13 s.
+- Quem consome a F4 (a automação de troca) trata o `503` como "reprocessar depois".
+
+Para medir o tempo pela borda: acrescente `-o /dev/null -w '%{http_code} %{time_total}s\n'` ao `curl`.
 
 ## Tabela de capacidades
 

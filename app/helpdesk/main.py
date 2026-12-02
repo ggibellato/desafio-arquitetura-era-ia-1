@@ -13,20 +13,31 @@ from .tickets import JsonlTicketSource
 # Ponto de composição: o único lugar que lê o ambiente e conhece os adaptadores
 # concretos (gateway e arquivo de tickets). As features recebem as portas prontas.
 
-# Timeout explícito, abaixo dos 30 s da borda; o valor por feature acompanha as
-# decisões de resiliência e de orçamento de latência (docs/adr/).
-GATEWAY_TIMEOUT_SECONDS = 25.0
+# Prazo total de cada chamada ao gateway, do lado da aplicação (ADR 0008, ADR 0010).
+# F1 e F4 são síncronas e têm de responder, com sucesso ou erro explícito, em até
+# 15 s mesmo com o provider travado. 12 s na aplicação viram ~13 s pela borda
+# (borda, rede e requisição somam ~1 s; medido 14,9 s com um prazo de 14 s),
+# sem depender de como o gateway percorre a cadeia de fallback.
+SYNC_TIMEOUT_SECONDS = 12.0
+# F2 e F3 têm geração longa; abaixo dos 30 s da borda.
+LONG_TIMEOUT_SECONDS = 25.0
 # Limite de tokens de saída por chamada, o mesmo que a v1 usava (F2, F3).
 MAX_OUTPUT_TOKENS = 2000
 # Onde o volume ./data é montado no container do app (compose.yaml).
 TICKETS_FILE = "/data/tickets.jsonl"
 
-text_generator = GatewayTextGenerator(
-    base_url=os.environ["GATEWAY_URL"],
-    api_key=os.environ["GATEWAY_API_KEY"],
-    timeout=GATEWAY_TIMEOUT_SECONDS,
-    max_output_tokens=MAX_OUTPUT_TOKENS,
-)
+
+def gateway_generator(timeout: float) -> GatewayTextGenerator:
+    return GatewayTextGenerator(
+        base_url=os.environ["GATEWAY_URL"],
+        api_key=os.environ["GATEWAY_API_KEY"],
+        timeout=timeout,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+    )
+
+
+sync_generator = gateway_generator(SYNC_TIMEOUT_SECONDS)    # F1, F4
+long_generator = gateway_generator(LONG_TIMEOUT_SECONDS)    # F2, F3
 ticket_source = JsonlTicketSource(TICKETS_FILE)
 
 app = FastAPI(title="Helpdesk")
@@ -48,19 +59,19 @@ def health():
 
 @app.post("/tickets/classification")
 def classify_ticket(ticket: TicketInput) -> Classification:
-    return classification.classify(ticket, text_generator)
+    return classification.classify(ticket, sync_generator)
 
 
 @app.post("/tickets/reply-suggestion")
 def suggest_reply(ticket: TicketInput) -> ReplySuggestion:
-    return suggestion.suggest(ticket, text_generator)
+    return suggestion.suggest(ticket, long_generator)
 
 
 @app.post("/tickets/extraction")
 def extract_order_data(ticket: TicketInput) -> OrderData:
-    return extraction.extract(ticket, text_generator)
+    return extraction.extract(ticket, sync_generator)
 
 
 @app.post("/reports/topics")
 def topics_report(period: PeriodInput) -> TopicsReport:
-    return report.topics(period, text_generator, ticket_source)
+    return report.topics(period, long_generator, ticket_source)

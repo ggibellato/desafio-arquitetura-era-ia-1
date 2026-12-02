@@ -31,7 +31,7 @@ Opção 1. Em `gateway/config.yaml`:
 - **Retry por tipo de erro** (`router_settings.retry_policy`): `500` e `429` têm 1 retry (máximo de **2 tentativas por destino**); timeout tem 0 (**1 tentativa** e direto ao fallback); os demais erros não são repetidos. O `429` respeita o `Retry-After`.
 - **Uma camada só:** `max_retries: 0` em cada destino, para o cliente interno do gateway não repetir por conta própria; na aplicação, o SDK `openai` também usa `max_retries=0`.
 - **Timeout por tentativa**, pelo orçamento de cada feature: 5 s para `ticket-classification` e `order-extraction` (chamada normal de ~1,1 s); 20 s para `reply-suggestion` e `topics-report` (~16 s e ~10 s por chamada, sem streaming).
-- **Aplicação:** timeout total de 25 s no SDK, abaixo dos 30 s da borda, como rede de segurança.
+- **Aplicação:** prazo total por chamada no SDK, como rede de segurança que não depende do gateway: 12 s em F1 e F4 (síncronas, limite de 15 s pela borda) e 25 s em F2 e F3 (abaixo dos 30 s da borda). **Revisto em 2026-12-02:** era 25 s para todas; com o gateway aceitando a conexão e sem responder, F1 e F4 levariam 25 s.
 
 | Capacidade | Primário | Fallback técnico | Timeout | Máximo por destino (500/429 · timeout) |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ Uma piscada (um `500` ou `429` isolado) é absorvida no mesmo provider; um trava
 - Medido depois, com o primário em cada modo de falha: `error_500` → 2 tentativas no primário e `200` no outro provider (~4 s); `error_429` → 2 tentativas e `200` (6,5–7,5 s); `timeout` → 1 tentativa e `200` (F1 em ~6 s; F3, com timeout de 20 s, em ~23 s).
 - O fallback técnico vai para o outro modelo `large`, que dá a mesma saída: a suíte de caracterização continua passando com o primário fora do ar.
 - A política é configuração: muda-se em `gateway/config.yaml` e reinicia-se só o gateway.
-- F1 e F4 respondem em até ~10 s mesmo com os dois providers travados (5 s + 5 s), dentro dos 15 s. **F2 e F3 ainda não cabem nos 15 s** com o primário travado: sem streaming, a F2 levaria 20 s no primário mais ~16 s no fallback, acima do timeout total da aplicação (25 s) e dos 30 s da borda. Isso é tratado pelas decisões de modo de execução dessas features, que mudam o que "uma tentativa" significa (o primeiro trecho do streaming; uma tarefa assíncrona).
+- F1 e F4 respondem em até ~13 s pela borda em qualquer cenário: com os dois `large` travados, a cadeia do gateway leva 10,5–12,4 s (o roteador às vezes espera ~2 s entre um destino e o próximo), e o prazo de 12 s da aplicação corta o resto. **F2 e F3 ainda não cabem nos 15 s** com o primário travado: sem streaming, a F2 levaria 20 s no primário mais ~16 s no fallback, acima do timeout total da aplicação (25 s) e dos 30 s da borda. Isso é tratado pelas decisões de modo de execução dessas features, que mudam o que "uma tentativa" significa (o primeiro trecho do streaming; uma tarefa assíncrona).
 - Os grupos `<capacidade>-fallback` não precisam estar na lista de capacidades da chave da aplicação: ela só pede os nomes primários.
 - A configuração do gateway é montada como pasta (`./gateway:/etc/litellm:ro`), e não como arquivo único: editores salvam criando um arquivo novo, e um bind mount de arquivo único (Docker Desktop no WSL) continuava apontando para o antigo, e o `restart` do gateway falhava.
 
