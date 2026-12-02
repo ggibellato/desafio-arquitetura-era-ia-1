@@ -11,8 +11,8 @@ from .tickets import JsonlTicketSource
 # Ponto de composição: o único lugar que lê o ambiente e conhece os adaptadores
 # concretos (gateway e arquivo de tickets). As features recebem as portas prontas.
 
-# Timeout explícito, abaixo dos 30 s da borda; o valor por feature é revisto na
-# Etapa 12 (resiliência) e na Etapa 15 (orçamento de latência).
+# Timeout explícito, abaixo dos 30 s da borda; o valor por feature acompanha as
+# decisões de resiliência e de orçamento de latência (docs/adr/).
 GATEWAY_TIMEOUT_SECONDS = 25.0
 # Limite de tokens de saída por chamada, o mesmo que a v1 usava (F2, F3).
 MAX_OUTPUT_TOKENS = 2000

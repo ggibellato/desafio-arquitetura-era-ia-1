@@ -38,14 +38,14 @@ Fora dos alvos:
 
 - Criar uma **porta**: um `typing.Protocol` com a operação que as features precisam ("completar uma tarefa com uma capacidade lógica e devolver o texto"). As features passam a depender dessa abstração, e não de um SDK.
 - Criar um **adaptador do gateway**, concreto, que implementa a porta chamando o gateway com o nome lógico e a chave do gateway. É o **único** componente de `app/` que conhece o cliente do gateway (EXERCICIO.md:386). Usa o SDK `openai` com `max_retries=0` e timeout explícito: retry e fallback ficam só no gateway (ver Revisão 1).
-- `llm` deixa de existir quando a última feature migrar (Etapa 9). Até lá, convive com a porta.
+- `llm` deixa de existir quando a última feature migrar (refatoração com o agente, até a `v2-decoupled`). Até lá, convive com a porta.
 - Efeito esperado: porta com A = 1, I = 0, D = 0 (abstrata e estável, como deve ser quem tem muitos dependentes). O adaptador não pode cair na zona.
 
 ### `config` → eliminar e injetar (inverter a dependência, compor)
 
 - O ponto de composição (`main.py`) lê o ambiente (URL e chave do gateway, caminho do arquivo de tickets) e entrega esses valores por construtor ou parâmetro a quem precisa: o adaptador e a leitura de tickets.
 - Cada constante vai para quem a usa: o tamanho do lote (`TICKETS_PER_CALL`) para `report`; o limite de tokens de saída para o adaptador.
-- Os nomes de modelo físico e as chaves dos providers saem de `app/` e vão para o gateway (EXERCICIO.md:237-238). Cada feature conhece só o **nome lógico** da sua capacidade, que é parte do que ela é. Os nomes são definidos na Etapa 7.
+- Os nomes de modelo físico e as chaves dos providers saem de `app/` e vão para o gateway (EXERCICIO.md:237-238). Cada feature conhece só o **nome lógico** da sua capacidade, que é parte do que ela é. Os nomes estão no ADR 0003.
 - Efeito esperado: `config` some do gráfico; ninguém mais depende de um módulo de configuração concreto.
 
 ### Features → dependem da porta (inverter a dependência)
@@ -127,7 +127,7 @@ Comportamento: suíte de caracterização sem alteração, 15 passed. Depois de 
 Leitura:
 
 - `ports` nasce sobre a reta (A = 1, I = 0, D = 0): abstrata e estável, como deve ser o componente de que as features dependem.
-- `llm` e `config` perderam um dependente cada, mas continuam na zona: só saem quando as outras três features migrarem (Etapa 9).
+- `llm` e `config` perderam um dependente cada, mas continuam na zona: só saem quando as outras três features migrarem (refatoração com o agente).
 - O D de `classification` **piorou** de 0,25 para 0,33, embora a dependência tenha melhorado: ela trocou dois módulos concretos e voláteis (`config`, `llm`) por uma abstração (`ports`). Com Ce menor, I caiu de 0,75 para 0,67 e o ponto se afastou um pouco da reta.
 - O adaptador ficou exatamente na fronteira (I = 0,50, D = 0,50), pelo motivo previsto nos riscos: só `main` o importa (Ca = 1) e ele só depende da porta que implementa (Ce = 1).
 
@@ -135,7 +135,7 @@ Leitura:
 
 - **O adaptador do gateway pode cair na zona por acidente.** Se ele não importar nenhum componente e só `main` o importar, fica Ce = 0, Ca = 1, I = 0, D = 1. Declarar explicitamente a porta que ele implementa (herdar da porta) é design legítimo, porque documenta o contrato. Acrescentar um import sem função para mexer no número não é (EXERCICIO.md:526).
 - **`tickets` pode entrar na zona.** Ao receber o caminho do arquivo injetado, deixa de importar `config` e vira folha concreta (Ce = 0, Ca = 1 → D = 1). Opções a avaliar com o número na mão depois do piloto: tratá-lo como adaptador de leitura atrás de uma porta (`report` depende da porta) ou outra estrutura que se justifique pelo design, e não pela fórmula.
-- **Retries multiplicados.** Se o adaptador usar um SDK para falar com o gateway, o SDK traz retries próprios, que se somam aos do gateway (EXERCICIO.md:246). Ver na Etapa 8, com um provider em `error_500` e o `/admin/calls`.
+- **Retries multiplicados.** Se o adaptador usar um SDK para falar com o gateway, o SDK traz retries próprios, que se somam aos do gateway (EXERCICIO.md:246). Verificar no piloto, com um provider em `error_500` e o `/admin/calls`.
 - **Saídas da suíte.** Por trás de cada capacidade fica um `large`; um `mini` muda as saídas que a suíte fixou (EXERCICIO.md:227).
 
 ## Revisões
@@ -144,9 +144,9 @@ Registro do que mudou neste plano e por quê, com base no piloto e nas mediçõe
 
 ### Revisão 1 — o adaptador não faz retry e tem timeout explícito (2026-12-01, piloto)
 
-- **Plano original:** "como ele chama o gateway (SDK ou cliente HTTP) é decisão da Etapa 8", sem nada sobre retry e timeout.
+- **Plano original:** "como ele chama o gateway (SDK ou cliente HTTP) é decidido no piloto", sem nada sobre retry e timeout.
 - **O que o piloto mostrou:** com o `gpt-fake-large` em `error_500`, chamando a capacidade pelo gateway, o gateway sozinho faz 3 tentativas no provider. Pelo SDK `openai` com o padrão (`max_retries=2`), foram **9** tentativas (3 × 3) e 14,6 s até falhar; com `max_retries=0`, 3 tentativas em 4,7 s; por HTTP direto, 3 tentativas em 5,1 s.
-- **Mudança:** a estratégia de `llm` passa a dizer que o adaptador usa o SDK `openai` (escolha do usuário) com `max_retries=0` e timeout explícito (25 s por enquanto, abaixo dos 30 s da borda). Retry e fallback moram só no gateway, onde são configurados e declarados (Etapa 12). Todo adaptador futuro segue a mesma regra.
+- **Mudança:** a estratégia de `llm` passa a dizer que o adaptador usa o SDK `openai` com `max_retries=0` e timeout explícito (25 s por enquanto, abaixo dos 30 s da borda). Retry e fallback moram só no gateway, onde são configurados e declarados (decisão de resiliência). Todo adaptador futuro segue a mesma regra.
 
 ### Revisão 2 — o critério de pronto é a zona, não o D de cada componente (2026-12-01, piloto)
 
@@ -158,13 +158,13 @@ Registro do que mudou neste plano e por quê, com base no piloto e nas mediçõe
 
 - **Plano original:** risco de o adaptador cair na zona por acidente; a sugestão era declarar a porta que ele implementa.
 - **O que o piloto mostrou:** declarando a porta, o adaptador fica em I = 0,50, D = 0,50, exatamente na fronteira (fora da zona porque I não é < 0,5). É a forma natural de um adaptador que só `main` monta: Ca = 1 (o ponto de composição) e Ce = 1 (a porta). `tickets` está na mesma posição hoje.
-- **Mudança:** a fronteira é o estado esperado para o adaptador e para `tickets` (quando virar adaptador de leitura atrás de uma porta, na Etapa 9). Não vamos buscar um D menor com imports sem função (EXERCICIO.md:526). Se a eliminação de `config` levar `tickets` para dentro da zona, a saída é a porta de leitura, que o deixa na mesma posição do adaptador do gateway.
+- **Mudança:** a fronteira é o estado esperado para o adaptador e para `tickets` (quando virar adaptador de leitura atrás de uma porta, na refatoração com o agente). Não vamos buscar um D menor com imports sem função (EXERCICIO.md:526). Se a eliminação de `config` levar `tickets` para dentro da zona, a saída é a porta de leitura, que o deixa na mesma posição do adaptador do gateway.
 
 ## Handoff para o agente
 
 ### Quem e como
 
-- **Agente:** um subagente do Claude Code (escolha do usuário), iniciado com um único texto de handoff. Ele não via a conversa que produziu o plano, só o que está abaixo, e não podia fazer commit, tag nem push.
+- **Agente:** um subagente do Claude Code, iniciado com um único texto de handoff. Ele não via o contexto em que o plano foi escrito, só o que está abaixo, e não podia fazer commit, tag nem push.
 - **Escopo entregue:** migrar `suggestion`, `extraction` e `report` para a porta, eliminar `llm` e `config` com injeção a partir de `main`, pôr `tickets` atrás de uma porta de leitura (Revisão 3), tirar o `env_file` do serviço `app` e o SDK `anthropic` de `app/requirements.txt`.
 - **Fora do alcance dele:** `tests/`, `provider-fake/`, `edge/`, `data/`, `gateway/`, `metrics/`, `docs/`, `scripts/`, `.env.example`, `README.md`.
 - **Juízes:** a suíte de caracterização (comportamento) e o script de métrica (estrutura), mais os greps e o ambiente do container (gateway de fato). O relatório do agente não foi aceito como prova: tudo foi rodado de novo, de forma independente, antes de aceitar.
@@ -243,7 +243,7 @@ Helpdesk FastAPI em app/helpdesk/ com 4 features que chamam LLMs. Um AI Gateway 
 
 ### Correções e desvios
 
-- **Desvio aceito: `max_tokens=2000` em todas as capacidades.** O agente declarou que passou a mandar o limite também em F1 e F4, que na v1 não mandavam. Analisado antes de aceitar: o provider trunca em `max_tokens`, mas as saídas observadas são 11 (F1, F4), 606 (F2) e 360 (F3, um dia) tokens, e a suíte compara o corpo inteiro (a F2 palavra por palavra). Para F2 e F3 o pedido é idêntico ao da v1. Aceito pelo usuário por manter a porta e a composição sem nomes de capacidade; se o limite por capacidade for para o gateway, revisitar na Etapa 10.
+- **Desvio aceito: `max_tokens=2000` em todas as capacidades.** O agente declarou que passou a mandar o limite também em F1 e F4, que na v1 não mandavam. Analisado antes de aceitar: o provider trunca em `max_tokens`, mas as saídas observadas são 11 (F1, F4), 606 (F2) e 360 (F3, um dia) tokens, e a suíte compara o corpo inteiro (a F2 palavra por palavra). Para F2 e F3 o pedido é idêntico ao da v1. Aceito por manter a porta e a composição sem nomes de capacidade; se o limite por capacidade passar para o gateway, esta decisão é revista.
 - **Correção de processo: trabalho órfão deixado pelo agente.** Para verificar, o agente pediu à F3 o ano inteiro e recebeu `504` da borda. Como na Dor 1 do diagnóstico, a aplicação continuou processando os lotes depois do `504` (o `/admin/calls` ganhava uma chamada `topics` a cada ~10 s). O serviço `app` foi reiniciado para interromper o trabalho, e o provider zerado antes de julgar. Lição para os próximos handoffs: proibir explicitamente períodos longos na F3 enquanto ela for síncrona.
 - **Não houve rejeição de código.** A primeira entrega passou em todos os critérios. Duas verificações locais estavam erradas e foram corrigidas (não afrouxadas): uma considerava o handoff "escrito" pelo texto provisório, e outra acusava a palavra `env_file` num comentário do `compose.yaml`; esta passou a conferir também a definição efetiva (`docker compose config`).
 
