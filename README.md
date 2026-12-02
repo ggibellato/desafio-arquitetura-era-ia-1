@@ -1,8 +1,135 @@
 # Helpdesk com IA: da integração frágil à arquitetura resiliente
 
-Solução do desafio *"Da integração frágil à arquitetura resiliente: IA em produção num helpdesk"* (módulo Arquitetura na Era da IA). O enunciado completo continua no repositório base: <https://github.com/devfullcycle/desafio-arquitetura-era-ia-1>.
+Solução do desafio *"Da integração frágil à arquitetura resiliente: IA em produção num helpdesk"* (módulo Arquitetura na Era da IA). O enunciado completo está no repositório base: <https://github.com/devfullcycle/desafio-arquitetura-era-ia-1>.
 
-> README em construção. As seções obrigatórias que ainda faltam (Visão geral, tabelas de capacidades e de fallback, Fluxos, Troca de modelo, Roteiro de governança e Mapa de decisões) entram à medida que cada decisão for tomada e provada.
+## Visão geral
+
+O helpdesk tem quatro features com IA, e na versão recebida cada uma chamava o SDK do provider direto, com o modelo físico e as chaves no código. A solução mediu esse acoplamento (Main Sequence), refatorou a aplicação com um agente de IA usando testes de caracterização e a métrica como juízes, e colocou um AI Gateway (LiteLLM) entre a aplicação e os providers. A aplicação pede **capacidades lógicas** (uma por feature) com uma chave virtual própria; o gateway decide o modelo físico, guarda as chaves dos providers, aplica orçamento e limite de requisições, e concentra timeout, retry e fallback. Cada feature roda no modo que o contrato dela pede: classificação (F1) e extração (F4) síncronas, sugestão de resposta (F2) em streaming e relatório de temas (F3) assíncrono. Cada decisão está num ADR (ver "Mapa de decisões").
+
+**Quando um provider cai**, o gateway tenta o primário no máximo 2 vezes em erro (1 em timeout) e passa para o modelo equivalente do outro provider, que dá a mesma resposta: o cliente não percebe, só o `/admin/calls` mostra o desvio. Se os dois modelos `large` caem, a classificação e a sugestão seguem com um modelo menor (`mini`), porque há alguém esperando e o `mini` acerta essas tarefas; a extração do pedido falha explicitamente (`503`), porque alimenta uma automação sem revisão humana e o `mini` erra o número do pedido; e o relatório, que ninguém está esperando, termina em `failed` com o motivo, para ser pedido de novo. Nenhuma feature fica pendurada nem termina em `504` da borda.
+
+## Diagnóstico da v1
+
+Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
+
+Antes das dores, um fato que explica várias delas: o app cria os clientes dos SDKs sem configurar timeout nem retries (`app/helpdesk/llm.py:8-9`), então valem os padrões dos pacotes instalados na imagem (`openai 3.19.0` e `anthropic 1.8.0`, arquivo `_constants.py` de cada um):
+
+| SDK | Timeout de leitura | Timeout de conexão | Retries | Espera entre tentativas | Repete quando |
+|---|---|---|---|---|---|
+| `openai` 3.19.0 | 600 s | 5 s | 2 (3 tentativas) | 0,5 s × 2ⁿ, até 8 s, com jitter (ou o `Retry-After`) | 408, 409, 429, ≥ 500 |
+| `anthropic` 1.8.0 | 600 s (`10 * 60`) | 5 s | 2 (3 tentativas) | igual | igual |
+
+A borda encerra com `504` quando a aplicação passa 30 s sem enviar nenhum byte (`proxy_read_timeout 30s`, `edge/nginx.conf:21`). O timeout dos SDKs é 20 vezes maior que o da borda.
+
+### Dor 1 — O relatório do mês não chega
+
+```bash
+curl -s -X POST localhost:8090/admin/reset
+curl -s -X POST localhost:8000/reports/topics -H "Content-Type: application/json" \
+  -d '{"start": "2026-08-01", "end": "2026-08-31"}' -w '\n%{http_code} %{time_total}s\n'
+# depois, por alguns minutos:
+curl -s "localhost:8090/admin/calls?last=5000"
+```
+
+**Observado:**
+- A borda devolve `504 Gateway Time-out` em **32,4 s**. O cliente não recebe nada.
+- O app **continua trabalhando**: o `/admin/calls` mostra 34 chamadas `topics` ao `claude-fake-large`, todas `200`, a primeira recebida às 09:52:28 e a última às 09:58:14 (o `504` saiu às 09:53:01). São quase **6 minutos de trabalho depois que o cliente desistiu**.
+- Tokens pagos por um relatório que ninguém recebe: 222.114 de entrada e 12.162 de saída, cerca de **US$ 0,85** pelos preços do `claude-fake-large` (US$ 3/1M de entrada e US$ 15/1M de saída).
+- Com um período curto a feature funciona: 1 dia (137 tickets, 1 lote) responde `200` em 10,5 s.
+
+**Causa no código:**
+- `app/helpdesk/report.py:15-18`: os 5.000 tickets viram 34 lotes de 150 (`config.TICKETS_PER_CALL`, `app/helpdesk/config.py:18`), chamados um depois do outro (cerca de 10 s cada) dentro da requisição HTTP.
+- `app/helpdesk/main.py:30-32`: a rota é síncrona e só responde quando o último lote termina, sem enviar nenhum byte antes. O tempo total (~6 min) nunca cabe nos 30 s da borda.
+- Nada liga o fim da conexão ao trabalho: quando a borda desiste, a função continua até o fim e as chamadas ao provider seguem sendo pagas.
+
+### Dor 2 — A sugestão deixa o atendente olhando uma tela parada
+
+```bash
+curl -sN -X POST localhost:8000/tickets/reply-suggestion -H "Content-Type: application/json" \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}' \
+  -D - -o /dev/null -w '%{http_code} primeiro_byte=%{time_starttransfer}s total=%{time_total}s\n'
+```
+
+**Observado:**
+- `200`, `Content-Type: application/json` e `Content-Length: 2606`.
+- Primeiro byte em **17,2 s**, igual ao total (17,2 s): nada aparece até o texto inteiro chegar de uma vez.
+- No `/admin/calls`: `anthropic`, `claude-fake-large`, `suggest`, `stream: false`, 606 tokens de saída em 15.951 ms. A conta do provider fecha com isso: 0,8 s até o primeiro token + 606 tokens ÷ 40 tokens/s ≈ 16 s.
+
+**Causa no código:**
+- `app/helpdesk/llm.py:20-26`: `call_anthropic` usa `messages.create` sem streaming e devolve só o texto completo (`response.content[0].text`).
+- `app/helpdesk/suggestion.py:6` espera esse texto inteiro, e `app/helpdesk/main.py:20-22` devolve um JSON único. O tempo de geração do texto longo vira tempo de tela vazia.
+
+### Dor 3 — Com um provider fora do ar ou travado, parte do helpdesk para
+
+**Provider fora do ar** (`error_500`):
+
+```bash
+curl -s -X POST localhost:8090/admin/failures -H "Content-Type: application/json" -d '{"provider": "openai", "mode": "error_500"}'
+# F1, F4 e F2 pela borda; depois o mesmo com {"provider": "anthropic", "mode": "error_500"} para F2 e F3
+curl -s "localhost:8090/admin/calls?last=20"
+```
+
+**Observado (fora do ar):**
+
+| Provider derrubado | F1 classificação | F4 extração | F2 sugestão | F3 relatório (1 dia) |
+|---|---|---|---|---|
+| `openai` em `error_500` | `500 Internal Server Error` em 1,5 s | `500` em 1,5 s | `200` (não depende do openai) | — |
+| `anthropic` em `error_500` | — | — | `500` em 1,6 s | `500` em 1,5 s |
+
+- Cada requisição que falha gera **3 chamadas** ao mesmo modelo no `/admin/calls`, por exemplo `gpt-fake-large classify 500` às 09:53:21.294, 09:53:21.759 e 09:53:22.719. São os 2 retries padrão do SDK, todos no provider que está fora.
+- O outro provider, que estava saudável e tem um modelo equivalente, nunca é tentado. Metade do helpdesk para junto com cada provider.
+- A resposta de erro é o texto `Internal Server Error`, não um JSON do contrato. A exceção do SDK (`openai.InternalServerError`) estoura sem tratamento (log do serviço `app`).
+
+**Provider travado** (`timeout`: o provider segura a conexão por 300 s sem enviar bytes e então responde `504`):
+
+```bash
+curl -s -X POST localhost:8090/admin/failures -H "Content-Type: application/json" \
+  -d '{"provider": "openai", "model": "gpt-fake-large", "mode": "timeout"}'
+curl -s -X POST localhost:8000/tickets/classification -H "Content-Type: application/json" \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}' \
+  -w '\n%{http_code} %{time_total}s\n'
+curl -s "localhost:8090/admin/calls?last=20"   # acompanhar por ~16 minutos
+```
+
+**Observado (travado):**
+- A borda devolve `504` em **32,4 s** para a F1. A F4, chamada no mesmo cenário, também recebe `504` em 32,4 s.
+- No `/admin/calls`, a mesma requisição da F1 gera **3 tentativas de 300 s cada** (`gpt-fake-large classify 504`, `duration_ms` 300002) às 09:53:56, 09:59:20 e 10:04:44. A app fica presa nessa requisição por quase **16 minutos** depois que o cliente já recebeu o `504`.
+
+**Causa no código:**
+- `app/helpdesk/classification.py:11` e `app/helpdesk/extraction.py:12` chamam `llm.call_openai`; `app/helpdesk/suggestion.py:6` e `app/helpdesk/report.py:18` chamam `llm.call_anthropic`. Cada feature está amarrada a um provider fixo, sem alternativa.
+- `app/helpdesk/llm.py:8-9`: clientes sem `timeout` e sem `max_retries`, então 600 s de espera por tentativa e 3 tentativas no mesmo destino, muito além dos 30 s da borda.
+- Nenhuma rota trata a exceção do SDK (`app/helpdesk/main.py:15-32`), por isso o erro sai como `500` genérico.
+
+### Dor 4 — Trocar o modelo de uma feature exige mudar código e reconstruir a aplicação
+
+Demonstração com uma alteração **temporária**, desfeita em seguida (EXERCICIO.md, requisito 1):
+
+```bash
+# 1) troca o modelo da F1 no código
+sed -i 's/^CLASSIFICATION_MODEL = "gpt-fake-large"/CLASSIFICATION_MODEL = "gpt-fake-mini"/' app/helpdesk/config.py
+# 2) só reiniciar não muda nada
+docker compose restart app
+# 3) só o rebuild faz valer
+docker compose up -d --build --wait app
+# 4) desfaz
+git checkout -- app/helpdesk/config.py && docker compose up -d --build --wait app
+```
+
+**Observado** (uma chamada da F1 depois de cada passo, conferida no `/admin/calls`):
+
+| Passo | Modelo no `/admin/calls` | F1 |
+|---|---|---|
+| Estado inicial | `gpt-fake-large` | `200` em 1,15 s |
+| `config.py` alterado + `docker compose restart app` | **`gpt-fake-large`** (a troca não valeu) | `200` em 1,20 s |
+| `docker compose up -d --build --wait app` | `gpt-fake-mini` | `200` em 0,44 s |
+| Alteração desfeita + rebuild | `gpt-fake-large` | `200` em 1,19 s |
+
+Trocar um modelo vira mudança de código, rebuild da imagem e recriação do container `app`, que derruba as quatro features durante a troca. Trocar de **provider** seria ainda pior, porque exige mudar a função chamada (`call_openai` ↔ `call_anthropic`) no código da feature.
+
+**Causa no código:**
+- `app/helpdesk/config.py:10-13`: os nomes dos modelos físicos estão escritos no código.
+- `app/Dockerfile` copia `helpdesk/` para dentro da imagem (`COPY helpdesk ./helpdesk`), então só um rebuild leva a mudança ao container.
+- `app/helpdesk/classification.py:11` (e as demais features) escolhem o provider pela função que chamam. As chaves dos providers também ficam na aplicação (`app/helpdesk/config.py:3-4`, via `env_file: .env` do serviço `app` em `compose.yaml`).
 
 ## Como rodar
 
@@ -151,6 +278,54 @@ Fonte: [`metrics/results/main.csv`](metrics/results/main.csv).
 - **v2 → main (os modos de execução):** `ports` ganhou o que as features novas precisam: `TextStreamer` (a F2 em streaming, separada de quem só quer o texto inteiro), `TaskRunner` (o estado e o executor da F3 assíncrona) e a exceção `ModelUnavailable` (a falha explícita faz parte do contrato). Por isso o Ca dela foi de 6 para 8, e o A caiu de 1,00 para 0,80 com a exceção, que é uma classe concreta. Entrou um adaptador, `adapters.memory_tasks`, na mesma posição de fronteira dos outros adaptadores (ADR 0009, ADR 0010, ADR 0011).
 - **O que continua igual:** só `schemas` na zona de dor, como exceção declarada; nenhuma feature nem o componente do gateway entre as exceções. Os adaptadores (`adapters.gateway`, `adapters.memory_tasks`, `tickets`) ficam na fronteira (I = 0,50) por natureza: só o ponto de composição os monta, e cada um depende só da porta que implementa.
 
+## Tabela de capacidades
+
+A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir, cai para o equivalente do outro provider e, onde foi decidido, para um modelo fraco ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md), [ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
+
+| Capacidade | Feature | Modelo primário | Fallback técnico | Política com modelo fraco | Timeout por tentativa | Máximo de tentativas por destino |
+|---|---|---|---|---|---|---|
+| `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | cai para `openai/gpt-fake-mini` | 5 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
+| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | cai para `anthropic/claude-fake-mini` | 5 s sem trecho (streaming) | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
+| `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | não tem: falha explícita | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
+| `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | não tem: falha explícita | 5 s | primário: 2 · fallback técnico: 2 |
+
+O "máximo de tentativas" vale para erro `500` e `429` (1 tentativa + 1 retry, respeitando o `Retry-After`). Em **timeout**, o gateway não repete o mesmo destino: faz 1 tentativa e vai direto ao fallback. Outros erros (`400`, `401`) não são repetidos. A aplicação não repete nada (SDK com `max_retries=0`).
+
+Para conferir (exemplo com a F1):
+
+```bash
+scripts/ambiente.sh reset
+scripts/ambiente.sh falha openai error_500 gpt-fake-large
+scripts/ambiente.sh chamar F1          # status=200
+scripts/ambiente.sh calls              # gpt-fake-large 500, gpt-fake-large 500, claude-fake-large 200
+scripts/ambiente.sh reset
+```
+
+Medido pela borda, com o primário da F1 em cada modo de falha: `error_500` → 200 em ~4 s (2 tentativas no primário); `error_429` → 200 em ~7,5 s (2 tentativas, com o `Retry-After` de 2 s); `timeout` → 200 em ~6 s (1 tentativa de 5 s no primário). O fallback técnico vai para o outro modelo `large`, que dá a mesma saída: a suíte de caracterização continua passando com o primário fora do ar.
+
+## Tabela de fallback
+
+O que cada feature faz quando nenhum modelo `large` responde (os dois em falha), decidido feature por feature pelo que o modelo fraco erra e por quem consome a resposta ([ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)):
+
+| Feature | Sem modelo `large` | Status | Corpo | Por quê |
+|---|---|---|---|---|
+| F1 Classificar ticket | responde com o `gpt-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "category", "priority"}` | o cliente está esperando; o `mini` classificou igual ao `large` em 40 de 40 tickets |
+| F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "suggestion"}` (texto mais curto) | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
+| F3 Relatório de temas | falha explícita | `202` no pedido; depois a tarefa vai para `failed` | status: `{"state": "failed", "progress": "...", "reason": "Nenhum modelo de IA disponível para gerar o relatório. Peça de novo em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
+| F4 Extrair dados do pedido | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | automação sem revisão humana; o `mini` errou o número do pedido (formato válido) em 4 de 40 tickets e omitiu o produto em 12 |
+
+Se até o modelo fraco falhar, F1 e F2 também respondem `503` com o mesmo corpo. A F2, em streaming, dá o `503` antes de abrir o stream; um erro no meio dele vira `event: error`. A F3, assíncrona, aceita o pedido e a falha aparece no status da tarefa. A comparação entre `large` e `mini` que sustenta a tabela é reproduzível com `python3 scripts/comparar_modelos.py` (cerca de 3 minutos; chama o provider simulado direto). Para conferir o comportamento:
+
+```bash
+scripts/ambiente.sh reset
+scripts/ambiente.sh falha openai error_500 gpt-fake-large
+scripts/ambiente.sh falha anthropic error_500 claude-fake-large
+scripts/ambiente.sh chamar F1     # status=200; calls: 2× gpt-fake-large 500, 2× claude-fake-large 500, gpt-fake-mini 200
+scripts/ambiente.sh chamar F4     # status=503 {"detail": "Nenhum modelo de IA disponível ..."}; nenhuma chamada a mini
+scripts/ambiente.sh calls
+scripts/ambiente.sh reset
+```
+
 ## Fluxos
 
 Como consumir cada feature pela borda (`http://localhost:8000`), no modo decidido no [ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md).
@@ -164,7 +339,7 @@ curl -s -X POST localhost:8000/tickets/classification \
 # 200 {"ticket_id":"TK-00042","category":"delivery","priority":"high"}
 ```
 
-- Modo normal: ~1,2 s (limite: 3 s).
+- Modo normal: ~1,1–1,2 s (limite: 3 s). Cerca de 1 chamada em 30 leva ~3,5 s: o provider simulado segura a resposta de inferência por ~2,4 s mais ou menos a cada 30 s, fora do `duration_ms` que ele mesmo registra. A pausa aparece igual chamando o provider direto, sem gateway nem aplicação, inclusive pelo IP; não aparece no `/health` de nenhum serviço. Como `provider-fake/` não pode ser alterado e um timeout agressivo só trocaria a pausa por chamadas pagas em dobro, a cauda foi aceita ([ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md)).
 - Primário travado: ~6 s pelo fallback técnico. Os dois `large` travados: ~11 s pelo modelo fraco.
 - Sem nenhum modelo, ou com o gateway sem responder: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` em até ~13 s. A aplicação dá no máximo 12 s ao gateway em F1 e F4; borda, rede e requisição somam ~1 s.
 
@@ -236,54 +411,6 @@ curl -s localhost:8000/reports/topics/778549a1cd5f
 - Erros de entrada continuam síncronos: período invertido ou data inválida → `422` na hora. Id desconhecido → `404` no status e no resultado.
 - Sem nenhum `large` (a F3 não tem modelo fraco) ou com os dois providers fora: a tarefa vai para `failed` com o motivo; medido em ~11 s com os dois providers inteiros em `error_500`. Uma tarefa nunca fica presa em `running`: cada chamada tem prazo de 25 s na aplicação, e qualquer erro encerra a tarefa.
 - As tarefas vivem na memória da aplicação: um reinício do serviço `app` perde as que estavam em andamento (fora de escopo, EXERCICIO.md:299). Pedidos iguais criam tarefas diferentes (deduplicar também é fora de escopo).
-
-## Tabela de capacidades
-
-A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir, cai para o equivalente do outro provider e, onde foi decidido, para um modelo fraco ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md), [ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
-
-| Capacidade | Feature | Modelo primário | Fallback técnico | Política com modelo fraco | Timeout por tentativa | Máximo de tentativas por destino |
-|---|---|---|---|---|---|---|
-| `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | cai para `openai/gpt-fake-mini` | 5 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
-| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | cai para `anthropic/claude-fake-mini` | 5 s sem trecho (streaming) | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
-| `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | não tem: falha explícita | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
-| `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | não tem: falha explícita | 5 s | primário: 2 · fallback técnico: 2 |
-
-O "máximo de tentativas" vale para erro `500` e `429` (1 tentativa + 1 retry, respeitando o `Retry-After`). Em **timeout**, o gateway não repete o mesmo destino: faz 1 tentativa e vai direto ao fallback. Outros erros (`400`, `401`) não são repetidos. A aplicação não repete nada (SDK com `max_retries=0`).
-
-Para conferir (exemplo com a F1):
-
-```bash
-scripts/ambiente.sh reset
-scripts/ambiente.sh falha openai error_500 gpt-fake-large
-scripts/ambiente.sh chamar F1          # status=200
-scripts/ambiente.sh calls              # gpt-fake-large 500, gpt-fake-large 500, claude-fake-large 200
-scripts/ambiente.sh reset
-```
-
-Medido pela borda, com o primário da F1 em cada modo de falha: `error_500` → 200 em ~4 s (2 tentativas no primário); `error_429` → 200 em ~7,5 s (2 tentativas, com o `Retry-After` de 2 s); `timeout` → 200 em ~6 s (1 tentativa de 5 s no primário). O fallback técnico vai para o outro modelo `large`, que dá a mesma saída: a suíte de caracterização continua passando com o primário fora do ar.
-
-## Tabela de fallback
-
-O que cada feature faz quando nenhum modelo `large` responde (os dois em falha), decidido feature por feature pelo que o modelo fraco erra e por quem consome a resposta ([ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)):
-
-| Feature | Sem modelo `large` | Status | Corpo | Por quê |
-|---|---|---|---|---|
-| F1 Classificar ticket | responde com o `gpt-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "category", "priority"}` | o cliente está esperando; o `mini` classificou igual ao `large` em 40 de 40 tickets |
-| F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "suggestion"}` (texto mais curto) | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
-| F3 Relatório de temas | falha explícita | `202` no pedido; depois a tarefa vai para `failed` | status: `{"state": "failed", "progress": "...", "reason": "Nenhum modelo de IA disponível para gerar o relatório. Peça de novo em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
-| F4 Extrair dados do pedido | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | automação sem revisão humana; o `mini` errou o número do pedido (formato válido) em 4 de 40 tickets e omitiu o produto em 12 |
-
-Se até o modelo fraco falhar, F1 e F2 também respondem `503` com o mesmo corpo. A F2, em streaming, dá o `503` antes de abrir o stream; um erro no meio dele vira `event: error`. A F3, assíncrona, aceita o pedido e a falha aparece no status da tarefa. A comparação entre `large` e `mini` que sustenta a tabela é reproduzível com `python3 scripts/comparar_modelos.py` (cerca de 3 minutos; chama o provider simulado direto). Para conferir o comportamento:
-
-```bash
-scripts/ambiente.sh reset
-scripts/ambiente.sh falha openai error_500 gpt-fake-large
-scripts/ambiente.sh falha anthropic error_500 claude-fake-large
-scripts/ambiente.sh chamar F1     # status=200; calls: 2× gpt-fake-large 500, 2× claude-fake-large 500, gpt-fake-mini 200
-scripts/ambiente.sh chamar F4     # status=503 {"detail": "Nenhum modelo de IA disponível ..."}; nenhuma chamada a mini
-scripts/ambiente.sh calls
-scripts/ambiente.sh reset
-```
 
 ## Troca de modelo
 
@@ -380,126 +507,3 @@ Cada decisão está num ADR em [`docs/adr/`](docs/adr/), com contexto, opções,
 | [0009](docs/adr/0009-fallback-com-modelo-fraco.md) | solução | Sem nenhum `large`: F1 e F2 caem para o `mini`; F3 e F4 falham explicitamente |
 | [0010](docs/adr/0010-modo-de-execucao-por-feature.md) | solução | F1 e F4 síncronas, F2 em streaming (SSE), F3 assíncrona (Request-Reply com consulta de status) |
 | [0011](docs/adr/0011-estado-e-execucao-da-f3.md) | software | Tarefas da F3 em memória na aplicação; lotes 4 em paralelo, agregados na ordem |
-
-## Diagnóstico da v1
-
-Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
-
-Antes das dores, um fato que explica várias delas: o app cria os clientes dos SDKs sem configurar timeout nem retries (`app/helpdesk/llm.py:8-9`), então valem os padrões dos pacotes instalados na imagem (`openai 3.19.0` e `anthropic 1.8.0`, arquivo `_constants.py` de cada um):
-
-| SDK | Timeout de leitura | Timeout de conexão | Retries | Espera entre tentativas | Repete quando |
-|---|---|---|---|---|---|
-| `openai` 3.19.0 | 600 s | 5 s | 2 (3 tentativas) | 0,5 s × 2ⁿ, até 8 s, com jitter (ou o `Retry-After`) | 408, 409, 429, ≥ 500 |
-| `anthropic` 1.8.0 | 600 s (`10 * 60`) | 5 s | 2 (3 tentativas) | igual | igual |
-
-A borda encerra com `504` quando a aplicação passa 30 s sem enviar nenhum byte (`proxy_read_timeout 30s`, `edge/nginx.conf:21`). O timeout dos SDKs é 20 vezes maior que o da borda.
-
-### Dor 1 — O relatório do mês não chega
-
-```bash
-curl -s -X POST localhost:8090/admin/reset
-curl -s -X POST localhost:8000/reports/topics -H "Content-Type: application/json" \
-  -d '{"start": "2026-08-01", "end": "2026-08-31"}' -w '\n%{http_code} %{time_total}s\n'
-# depois, por alguns minutos:
-curl -s "localhost:8090/admin/calls?last=5000"
-```
-
-**Observado:**
-- A borda devolve `504 Gateway Time-out` em **32,4 s**. O cliente não recebe nada.
-- O app **continua trabalhando**: o `/admin/calls` mostra 34 chamadas `topics` ao `claude-fake-large`, todas `200`, a primeira recebida às 09:52:28 e a última às 09:58:14 (o `504` saiu às 09:53:01). São quase **6 minutos de trabalho depois que o cliente desistiu**.
-- Tokens pagos por um relatório que ninguém recebe: 222.114 de entrada e 12.162 de saída, cerca de **US$ 0,85** pelos preços do `claude-fake-large` (US$ 3/1M de entrada e US$ 15/1M de saída).
-- Com um período curto a feature funciona: 1 dia (137 tickets, 1 lote) responde `200` em 10,5 s.
-
-**Causa no código:**
-- `app/helpdesk/report.py:15-18`: os 5.000 tickets viram 34 lotes de 150 (`config.TICKETS_PER_CALL`, `app/helpdesk/config.py:18`), chamados um depois do outro (cerca de 10 s cada) dentro da requisição HTTP.
-- `app/helpdesk/main.py:30-32`: a rota é síncrona e só responde quando o último lote termina, sem enviar nenhum byte antes. O tempo total (~6 min) nunca cabe nos 30 s da borda.
-- Nada liga o fim da conexão ao trabalho: quando a borda desiste, a função continua até o fim e as chamadas ao provider seguem sendo pagas.
-
-### Dor 2 — A sugestão deixa o atendente olhando uma tela parada
-
-```bash
-curl -sN -X POST localhost:8000/tickets/reply-suggestion -H "Content-Type: application/json" \
-  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}' \
-  -D - -o /dev/null -w '%{http_code} primeiro_byte=%{time_starttransfer}s total=%{time_total}s\n'
-```
-
-**Observado:**
-- `200`, `Content-Type: application/json` e `Content-Length: 2606`.
-- Primeiro byte em **17,2 s**, igual ao total (17,2 s): nada aparece até o texto inteiro chegar de uma vez.
-- No `/admin/calls`: `anthropic`, `claude-fake-large`, `suggest`, `stream: false`, 606 tokens de saída em 15.951 ms. A conta do provider fecha com isso: 0,8 s até o primeiro token + 606 tokens ÷ 40 tokens/s ≈ 16 s.
-
-**Causa no código:**
-- `app/helpdesk/llm.py:20-26`: `call_anthropic` usa `messages.create` sem streaming e devolve só o texto completo (`response.content[0].text`).
-- `app/helpdesk/suggestion.py:6` espera esse texto inteiro, e `app/helpdesk/main.py:20-22` devolve um JSON único. O tempo de geração do texto longo vira tempo de tela vazia.
-
-### Dor 3 — Com um provider fora do ar ou travado, parte do helpdesk para
-
-**Provider fora do ar** (`error_500`):
-
-```bash
-curl -s -X POST localhost:8090/admin/failures -H "Content-Type: application/json" -d '{"provider": "openai", "mode": "error_500"}'
-# F1, F4 e F2 pela borda; depois o mesmo com {"provider": "anthropic", "mode": "error_500"} para F2 e F3
-curl -s "localhost:8090/admin/calls?last=20"
-```
-
-**Observado (fora do ar):**
-
-| Provider derrubado | F1 classificação | F4 extração | F2 sugestão | F3 relatório (1 dia) |
-|---|---|---|---|---|
-| `openai` em `error_500` | `500 Internal Server Error` em 1,5 s | `500` em 1,5 s | `200` (não depende do openai) | — |
-| `anthropic` em `error_500` | — | — | `500` em 1,6 s | `500` em 1,5 s |
-
-- Cada requisição que falha gera **3 chamadas** ao mesmo modelo no `/admin/calls`, por exemplo `gpt-fake-large classify 500` às 09:53:21.294, 09:53:21.759 e 09:53:22.719. São os 2 retries padrão do SDK, todos no provider que está fora.
-- O outro provider, que estava saudável e tem um modelo equivalente, nunca é tentado. Metade do helpdesk para junto com cada provider.
-- A resposta de erro é o texto `Internal Server Error`, não um JSON do contrato. A exceção do SDK (`openai.InternalServerError`) estoura sem tratamento (log do serviço `app`).
-
-**Provider travado** (`timeout`: o provider segura a conexão por 300 s sem enviar bytes e então responde `504`):
-
-```bash
-curl -s -X POST localhost:8090/admin/failures -H "Content-Type: application/json" \
-  -d '{"provider": "openai", "model": "gpt-fake-large", "mode": "timeout"}'
-curl -s -X POST localhost:8000/tickets/classification -H "Content-Type: application/json" \
-  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}' \
-  -w '\n%{http_code} %{time_total}s\n'
-curl -s "localhost:8090/admin/calls?last=20"   # acompanhar por ~16 minutos
-```
-
-**Observado (travado):**
-- A borda devolve `504` em **32,4 s** para a F1. A F4, chamada no mesmo cenário, também recebe `504` em 32,4 s.
-- No `/admin/calls`, a mesma requisição da F1 gera **3 tentativas de 300 s cada** (`gpt-fake-large classify 504`, `duration_ms` 300002) às 09:53:56, 09:59:20 e 10:04:44. A app fica presa nessa requisição por quase **16 minutos** depois que o cliente já recebeu o `504`.
-
-**Causa no código:**
-- `app/helpdesk/classification.py:11` e `app/helpdesk/extraction.py:12` chamam `llm.call_openai`; `app/helpdesk/suggestion.py:6` e `app/helpdesk/report.py:18` chamam `llm.call_anthropic`. Cada feature está amarrada a um provider fixo, sem alternativa.
-- `app/helpdesk/llm.py:8-9`: clientes sem `timeout` e sem `max_retries`, então 600 s de espera por tentativa e 3 tentativas no mesmo destino, muito além dos 30 s da borda.
-- Nenhuma rota trata a exceção do SDK (`app/helpdesk/main.py:15-32`), por isso o erro sai como `500` genérico.
-
-### Dor 4 — Trocar o modelo de uma feature exige mudar código e reconstruir a aplicação
-
-Demonstração com uma alteração **temporária**, desfeita em seguida (EXERCICIO.md, requisito 1):
-
-```bash
-# 1) troca o modelo da F1 no código
-sed -i 's/^CLASSIFICATION_MODEL = "gpt-fake-large"/CLASSIFICATION_MODEL = "gpt-fake-mini"/' app/helpdesk/config.py
-# 2) só reiniciar não muda nada
-docker compose restart app
-# 3) só o rebuild faz valer
-docker compose up -d --build --wait app
-# 4) desfaz
-git checkout -- app/helpdesk/config.py && docker compose up -d --build --wait app
-```
-
-**Observado** (uma chamada da F1 depois de cada passo, conferida no `/admin/calls`):
-
-| Passo | Modelo no `/admin/calls` | F1 |
-|---|---|---|
-| Estado inicial | `gpt-fake-large` | `200` em 1,15 s |
-| `config.py` alterado + `docker compose restart app` | **`gpt-fake-large`** (a troca não valeu) | `200` em 1,20 s |
-| `docker compose up -d --build --wait app` | `gpt-fake-mini` | `200` em 0,44 s |
-| Alteração desfeita + rebuild | `gpt-fake-large` | `200` em 1,19 s |
-
-Trocar um modelo vira mudança de código, rebuild da imagem e recriação do container `app`, que derruba as quatro features durante a troca. Trocar de **provider** seria ainda pior, porque exige mudar a função chamada (`call_openai` ↔ `call_anthropic`) no código da feature.
-
-**Causa no código:**
-- `app/helpdesk/config.py:10-13`: os nomes dos modelos físicos estão escritos no código.
-- `app/Dockerfile` copia `helpdesk/` para dentro da imagem (`COPY helpdesk ./helpdesk`), então só um rebuild leva a mudança ao container.
-- `app/helpdesk/classification.py:11` (e as demais features) escolhem o provider pela função que chamam. As chaves dos providers também ficam na aplicação (`app/helpdesk/config.py:3-4`, via `env_file: .env` do serviço `app` em `compose.yaml`).
