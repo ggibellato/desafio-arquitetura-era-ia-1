@@ -12,7 +12,15 @@ Restrições que a decisão precisa cumprir, medidas pela borda (EXERCICIO.md:25
 
 Números medidos no provider simulado e pela borda (README, seções "Diagnóstico da v1" e "Tabela de capacidades"): uma classificação ou extração leva ~1,2 s; a sugestão leva ~16–18 s sem streaming, com o primeiro token em 0,8 s no `large`; o relatório do mês são 34 lotes de 150 tickets, de ~10 s cada, em sequência (~6 min).
 
-Opções em cada feature: **síncrono** (uma requisição, uma resposta), **streaming** (Server-Sent Events: a resposta vai chegando na mesma conexão) e **assíncrono** (Asynchronous Request-Reply: o pedido é aceito na hora, e o resultado é buscado depois). Streaming muda a espera percebida, mas a conexão continua aberta; assíncrono libera a conexão, mas cobra estado e mais peças para operar (EXERCICIO.md:530).
+## Opções consideradas
+
+Para cada feature, as mesmas três:
+
+1. **Síncrono:** uma requisição, uma resposta.
+2. **Streaming** (Server-Sent Events): a resposta vai chegando na mesma conexão.
+3. **Assíncrono** (Asynchronous Request-Reply): o pedido é aceito na hora, e o resultado é buscado depois.
+
+Streaming muda a espera percebida, mas a conexão continua aberta; assíncrono libera a conexão, mas cobra estado e mais peças para operar (EXERCICIO.md:530). O que cada opção custaria em cada feature está na seção dela, abaixo.
 
 ## Decisão
 
@@ -68,4 +76,24 @@ Opções em cada feature: **síncrono** (uma requisição, uma resposta), **stre
 
 ## Evidência
 
-As medições que sustentam cada pergunta estão no README ("Diagnóstico da v1", "Tabela de capacidades", "Tabela de fallback") e em `python3 scripts/comparar_modelos.py`. O comportamento implementado é conferido pela borda, como em "Fluxos" no README: `curl -N` na F2 (primeiro trecho em até 1,5 s, antes da metade do tempo total), o pedido do mês da F3 (`202` em até 1 s e, depois, o relatório com `total_tickets` 5000) e a F1 e a F4 com o primário em `timeout` (resposta em até 15 s).
+As medições que sustentam cada pergunta estão no README ("Diagnóstico da v1", "Tabela de capacidades", "Tabela de fallback") e em `python3 scripts/comparar_modelos.py`. O comportamento implementado, pela borda:
+
+```bash
+# F1 e F4 síncronas: ~1,2 s; com o primário travado, ~6 s pelo fallback (limite 15 s)
+curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' -X POST localhost:8000/tickets/classification \
+  -H 'Content-Type: application/json' -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou"}'
+scripts/ambiente.sh falha openai timeout gpt-fake-large && scripts/ambiente.sh chamar F4 && scripts/ambiente.sh reset
+
+# F2 em streaming: primeiro trecho em ~0,9 s, texto chegando aos poucos, event: end no fim
+curl -N -X POST localhost:8000/tickets/reply-suggestion \
+  -H 'Content-Type: application/json' -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou"}'
+
+# F3 assíncrona: 202 em ~20 ms, status com progresso, 303 e o relatório com total_tickets 5000
+curl -s -i -X POST localhost:8000/reports/topics -H 'Content-Type: application/json' \
+  -d '{"start": "2026-08-01", "end": "2026-08-31"}'
+curl -s -i localhost:8000/reports/topics/status/<id>
+curl -s localhost:8000/reports/topics/<id>
+
+# Os contratos de cada modo também são conferidos pelos testes da main
+pytest tests/main -q
+```

@@ -363,6 +363,24 @@ O que observar:
 - O limite de requisições vale por janela de 1 minuto; espere um minuto para a chave voltar a aceitar.
 - O preço de cada modelo está declarado em `gateway/config.yaml` (`input_cost_per_token`, `output_cost_per_token`, da tabela do provider simulado). Sem ele, o gateway calcularia custo zero e nenhum orçamento estouraria.
 
+## Mapa de decisões
+
+Cada decisão está num ADR em [`docs/adr/`](docs/adr/), com contexto, opções, decisão, consequências e o comando que prova o comportamento. Níveis: **corporativa** decide qual problema a empresa resolve e com que limites; **solução** decide como o sistema resolve; **software** decide como cada peça é construída.
+
+| ADR | Nível | Decisão em uma linha |
+|---|---|---|
+| [0001](docs/adr/0001-leitura-da-metrica.md) | software | Medir o acoplamento com a régua fixa (D com I e A arredondados) e declarar `schemas` como única exceção estável por natureza |
+| [0002](docs/adr/0002-gateway-litellm-na-frente-dos-providers.md) | solução | LiteLLM Proxy como AI Gateway, atrás da aplicação e na frente dos providers; chaves dos providers só nele |
+| [0003](docs/adr/0003-capacidades-logicas.md) | solução | Uma capacidade lógica por feature, nomeada pelo propósito, e não pelo modelo |
+| [0004](docs/adr/0004-governanca-chaves-orcamento-e-limite.md) | solução | Chaves virtuais por finalidade (aplicação, roteiro de orçamento, roteiro de limite); recusa antes do provider |
+| [0005](docs/adr/0005-banco-do-gateway.md) | software | Postgres (`gateway-db`) para as chaves virtuais, o orçamento e o gasto do gateway |
+| [0006](docs/adr/0006-inicializador-de-chaves.md) | software | Serviço `gateway-init` cria e atualiza as chaves na subida, sem passo manual |
+| [0007](docs/adr/0007-teto-de-gasto-com-ia.md) | corporativa | Teto de US$ 50 a cada 30 dias e 600 requisições por minuto para o gasto com IA do helpdesk |
+| [0008](docs/adr/0008-resiliencia-no-gateway.md) | solução | Timeout, retry (2 tentativas em erro, 1 em timeout) e fallback técnico para o outro provider, todos no gateway |
+| [0009](docs/adr/0009-fallback-com-modelo-fraco.md) | solução | Sem nenhum `large`: F1 e F2 caem para o `mini`; F3 e F4 falham explicitamente |
+| [0010](docs/adr/0010-modo-de-execucao-por-feature.md) | solução | F1 e F4 síncronas, F2 em streaming (SSE), F3 assíncrona (Request-Reply com consulta de status) |
+| [0011](docs/adr/0011-estado-e-execucao-da-f3.md) | software | Tarefas da F3 em memória na aplicação; lotes 4 em paralelo, agregados na ordem |
+
 ## Diagnóstico da v1
 
 Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
