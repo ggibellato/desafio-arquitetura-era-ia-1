@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import date
 from typing import Protocol
 
@@ -24,6 +25,17 @@ class TextGenerator(Protocol):
     """
 
     def complete(self, capability: str, task: str, content: str) -> str: ...
+
+
+class TextStreamer(Protocol):
+    """O que uma feature de texto longo precisa: o texto aos poucos, assim que é gerado.
+
+    Cada item é um trecho do texto, na ordem. Se nenhum modelo responder antes do
+    primeiro trecho, ou se a geração for interrompida no meio, levanta
+    `ModelUnavailable` durante a iteração.
+    """
+
+    def stream(self, capability: str, task: str, content: str) -> Iterator[str]: ...
 
 
 class TicketSource(Protocol):

@@ -1,13 +1,14 @@
+import json
 import os
+from collections.abc import Iterator
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import classification, extraction, report, suggestion
 from .adapters.gateway import GatewayTextGenerator
 from .ports import ModelUnavailable
-from .schemas import (Classification, OrderData, PeriodInput, ReplySuggestion, TicketInput,
-                      TopicsReport)
+from .schemas import Classification, OrderData, PeriodInput, TicketInput, TopicsReport
 from .tickets import JsonlTicketSource
 
 # Ponto de composição: o único lugar que lê o ambiente e conhece os adaptadores
@@ -19,7 +20,8 @@ from .tickets import JsonlTicketSource
 # (borda, rede e requisição somam ~1 s; medido 14,9 s com um prazo de 14 s),
 # sem depender de como o gateway percorre a cadeia de fallback.
 SYNC_TIMEOUT_SECONDS = 12.0
-# F2 e F3 têm geração longa; abaixo dos 30 s da borda.
+# F2 e F3 têm geração longa; abaixo dos 30 s da borda. Na F2, em streaming, vale para
+# cada leitura (o tempo sem receber nenhum trecho), e não para a geração inteira.
 LONG_TIMEOUT_SECONDS = 25.0
 # Limite de tokens de saída por chamada, o mesmo que a v1 usava (F2, F3).
 MAX_OUTPUT_TOKENS = 2000
@@ -62,9 +64,35 @@ def classify_ticket(ticket: TicketInput) -> Classification:
     return classification.classify(ticket, sync_generator)
 
 
+def sse(dados: dict, evento: str | None = None) -> str:
+    """Um evento Server-Sent Events (EXERCICIO.md, Contratos sugeridos)."""
+    linha = json.dumps(dados, ensure_ascii=False)
+    return (f"event: {evento}\n" if evento else "") + f"data: {linha}\n\n"
+
+
 @app.post("/tickets/reply-suggestion")
-def suggest_reply(ticket: TicketInput) -> ReplySuggestion:
-    return suggestion.suggest(ticket, long_generator)
+def suggest_reply(ticket: TicketInput) -> StreamingResponse:
+    # Streaming (ADR 0010). O primeiro trecho é buscado ANTES de responder: se nenhum
+    # modelo responder, ainda dá para devolver 503 (ADR 0009). Depois que o 200 saiu,
+    # um erro só pode ir dentro do stream, como `event: error`.
+    trechos = suggestion.suggest(ticket, long_generator)
+    primeiro = next(trechos, None)  # ModelUnavailable aqui vira 503 pelo handler
+
+    def eventos() -> Iterator[str]:
+        if primeiro is not None:
+            yield sse({"chunk": primeiro})
+        try:
+            for trecho in trechos:
+                yield sse({"chunk": trecho})
+        except ModelUnavailable:
+            yield sse({"ticket_id": ticket.ticket_id, "message": "A geração foi interrompida"}, "error")
+            return
+        yield sse({"ticket_id": ticket.ticket_id}, "end")
+
+    # X-Accel-Buffering: a borda (nginx, que não pode ser alterada) acumula a resposta
+    # por padrão; este header desliga o buffer só nesta resposta.
+    return StreamingResponse(eventos(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.post("/tickets/extraction")

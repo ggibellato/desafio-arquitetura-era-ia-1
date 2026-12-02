@@ -30,7 +30,7 @@ Opção 1. Em `gateway/config.yaml`:
 - **Fallback técnico:** cada capacidade tem um segundo grupo, `<capacidade>-fallback`, com o modelo `large` equivalente do outro provider, e `router_settings.fallbacks` liga um ao outro.
 - **Retry por tipo de erro** (`router_settings.retry_policy`): `500` e `429` têm 1 retry (máximo de **2 tentativas por destino**); timeout tem 0 (**1 tentativa** e direto ao fallback); os demais erros não são repetidos. O `429` respeita o `Retry-After`.
 - **Uma camada só:** `max_retries: 0` em cada destino, para o cliente interno do gateway não repetir por conta própria; na aplicação, o SDK `openai` também usa `max_retries=0`.
-- **Timeout por tentativa**, pelo orçamento de cada feature: 5 s para `ticket-classification` e `order-extraction` (chamada normal de ~1,1 s); 20 s para `reply-suggestion` e `topics-report` (~16 s e ~10 s por chamada, sem streaming).
+- **Timeout por tentativa**, pelo orçamento de cada feature: 5 s para `ticket-classification` e `order-extraction` (chamada normal de ~1,1 s); 20 s para `reply-suggestion` e `topics-report` (~16 s e ~10 s por chamada, sem streaming). **Revisto em 2026-12-02:** a F2 passou a streaming (ADR 0010), e os destinos dela ganharam `stream_timeout` de 5 s (tempo sem receber trecho; o primeiro token normal leva 0,8 s).
 - **Aplicação:** prazo total por chamada no SDK, como rede de segurança que não depende do gateway: 12 s em F1 e F4 (síncronas, limite de 15 s pela borda) e 25 s em F2 e F3 (abaixo dos 30 s da borda). **Revisto em 2026-12-02:** era 25 s para todas; com o gateway aceitando a conexão e sem responder, F1 e F4 levariam 25 s.
 
 | Capacidade | Primário | Fallback técnico | Timeout | Máximo por destino (500/429 · timeout) |

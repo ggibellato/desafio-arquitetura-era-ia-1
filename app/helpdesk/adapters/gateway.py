@@ -1,9 +1,11 @@
+from collections.abc import Iterator
+
 from openai import APIError, OpenAI
 
-from ..ports import ModelUnavailable, TextGenerator
+from ..ports import ModelUnavailable, TextGenerator, TextStreamer
 
 
-class GatewayTextGenerator(TextGenerator):
+class GatewayTextGenerator(TextGenerator, TextStreamer):
     """Único componente da aplicação que fala com o AI Gateway.
 
     Usa o endpoint compatível com OpenAI do gateway, com o nome lógico da
@@ -32,3 +34,20 @@ class GatewayTextGenerator(TextGenerator):
         except APIError as error:  # status de erro, conexão recusada ou timeout
             raise ModelUnavailable(capability) from error
         return response.choices[0].message.content
+
+    def stream(self, capability: str, task: str, content: str) -> Iterator[str]:
+        # Consome o gateway também em streaming e repassa cada trecho assim que chega:
+        # nada é acumulado aqui. O timeout do cliente vale para cada leitura (o tempo
+        # sem receber nada), e não para a geração inteira.
+        try:
+            chunks = self._client.chat.completions.create(
+                model=capability,
+                max_tokens=self._max_output_tokens,
+                messages=[{"role": "user", "content": f"TASK: {task}\n{content}"}],
+                stream=True,
+            )
+            for chunk in chunks:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except APIError as error:  # antes do 1º trecho ou no meio da geração
+            raise ModelUnavailable(capability) from error

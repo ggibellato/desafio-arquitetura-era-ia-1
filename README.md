@@ -138,6 +138,31 @@ curl -s -X POST localhost:8000/tickets/classification \
 - Primário travado: ~6 s pelo fallback técnico. Os dois `large` travados: ~11 s pelo modelo fraco.
 - Sem nenhum modelo, ou com o gateway sem responder: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` em até ~13 s. A aplicação dá no máximo 12 s ao gateway em F1 e F4; borda, rede e requisição somam ~1 s.
 
+### F2 Sugerir resposta: streaming (Server-Sent Events)
+
+```bash
+curl -N -X POST localhost:8000/tickets/reply-suggestion \
+  -H 'Content-Type: application/json' \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}'
+```
+
+Resposta: `200`, `Content-Type: text/event-stream`, com o texto chegando em trechos e um evento de fim:
+
+```
+data: {"chunk": "Olá! Sinto"}
+data: {"chunk": " muito pelo"}
+...
+event: end
+data: {"ticket_id": "TK-00042"}
+```
+
+- Primeiro trecho pela borda em ~0,9 s (limite: 1,5 s); o texto completo em ~16 s, chegando aos poucos (~600 trechos).
+- **Erro no meio do stream** (o `200` já foi enviado): o stream termina com `event: error` e `data: {"ticket_id": "TK-00042", "message": "A geração foi interrompida"}`. O texto que já chegou fica com o atendente; não há fallback no meio, porque recomeçar com outro modelo duplicaria o texto. Para provocar: `scripts/ambiente.sh falha anthropic midstream_error claude-fake-large`.
+- **Primário travado:** o gateway espera no máximo 5 s pelo próximo trecho e cai para o fallback técnico; primeiro trecho em ~6 s.
+- **Sem modelo `large`:** o texto vem do `claude-fake-mini` (mais curto), no mesmo formato.
+- **Sem modelo nenhum:** a falha acontece antes do primeiro trecho, quando o status ainda não saiu: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}`, como em F1 e F4.
+- Para ver o tempo do primeiro trecho: `curl -sN -o /dev/null -w '%{time_starttransfer}s até o 1º byte, %{time_total}s no total\n' ...` (mesmos parâmetros).
+
 ### F4 Extrair dados do pedido: síncrono
 
 ```bash
@@ -160,7 +185,7 @@ A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo 
 | Capacidade | Feature | Modelo primário | Fallback técnico | Política com modelo fraco | Timeout por tentativa | Máximo de tentativas por destino |
 |---|---|---|---|---|---|---|
 | `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | cai para `openai/gpt-fake-mini` | 5 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
-| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | cai para `anthropic/claude-fake-mini` | 20 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
+| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | cai para `anthropic/claude-fake-mini` | 5 s sem trecho (streaming) | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
 | `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | não tem: falha explícita | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
 | `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | não tem: falha explícita | 5 s | primário: 2 · fallback técnico: 2 |
 

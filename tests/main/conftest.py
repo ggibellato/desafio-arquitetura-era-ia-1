@@ -29,7 +29,9 @@ def provider():
 
         class Provider:
             def falha(self, provider: str, model: str, mode: str) -> None:
-                cliente.post("/admin/failures", json={"provider": provider, "model": model, "mode": mode}).raise_for_status()
+                """Liga um modo de falha; com `model` vazio, vale para o provider inteiro."""
+                corpo = {"provider": provider, "mode": mode} | ({"model": model} if model else {})
+                cliente.post("/admin/failures", json=corpo).raise_for_status()
 
             def chamadas(self, task: str) -> list[dict]:
                 """Chamadas registradas de uma tarefa, da mais antiga para a mais nova."""

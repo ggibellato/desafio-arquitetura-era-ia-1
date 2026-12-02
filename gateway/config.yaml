@@ -51,6 +51,7 @@ model_list:
       api_base: http://provider-fake:8090/anthropic
       api_key: os.environ/FAKE_ANTHROPIC_KEY
       timeout: 20                      # s por tentativa (normal, sem streaming: ~16 s)
+      stream_timeout: 5                # s sem trecho no stream (1º token normal: 0,8 s): a F2 é streaming (ADR 0010)
       max_retries: 0
       input_cost_per_token: 0.000003
       output_cost_per_token: 0.000015
@@ -60,6 +61,7 @@ model_list:
       api_base: http://provider-fake:8090/openai/v1
       api_key: os.environ/FAKE_OPENAI_KEY
       timeout: 20
+      stream_timeout: 5                # s sem trecho no stream (1º token normal: 0,8 s): a F2 é streaming (ADR 0010)
       max_retries: 0
       input_cost_per_token: 0.0000025
       output_cost_per_token: 0.00001
@@ -70,6 +72,7 @@ model_list:
       api_base: http://provider-fake:8090/anthropic
       api_key: os.environ/FAKE_ANTHROPIC_KEY
       timeout: 20
+      stream_timeout: 5                # s sem trecho no stream (1º token normal: 0,8 s): a F2 é streaming (ADR 0010)
       max_retries: 0
       input_cost_per_token: 0.0000008
       output_cost_per_token: 0.000004

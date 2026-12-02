@@ -67,7 +67,8 @@ Implementação: o modelo fraco é o último destino da cadeia de fallback do ga
 - Medido com `gpt-fake-large` e `claude-fake-large` em `error_500`, pela borda: F1 → `200` em ~5,6 s (2 + 2 tentativas nos `large`, `gpt-fake-mini` 200); F2 → `200` em ~7,1 s (`claude-fake-mini` 200); F3 e F4 → `503` com o corpo acima, em ~5 s, sem nenhuma chamada a `mini`.
 - A resposta da F1 e da F2 com o `mini` não traz nenhuma marca de que veio do modelo fraco: o contrato da feature não muda. Na F2, o atendente vê só um texto mais curto.
 - `ports.py` passou a ter uma classe concreta (a exceção do contrato): A caiu de 1,00 para 0,67 e D subiu de 0,00 para 0,33, longe da zona de dor. Um módulo só para a exceção seria uma folha concreta importada por outros (D = 1), sem melhorar o desenho.
-- **Revisão pendente:** quando o modo de execução de uma feature mudar (streaming na F2, assíncrono na F3), a forma da falha explícita muda junto (evento `error` no stream; tarefa em estado `failed` com o motivo), e esta decisão precisa ser conferida de novo.
+- **Conferido com a F2 em streaming (2026-12-02):** sem nenhum `large`, o stream vem inteiro do `claude-fake-mini`; sem modelo nenhum, a falha acontece antes do primeiro trecho e continua sendo `503` com o mesmo corpo; um erro no meio do stream vira `event: error` (ADR 0010).
+- **Revisão pendente:** quando a F3 passar a assíncrona, a falha explícita dela vira uma tarefa em estado `failed` com o motivo, e esta decisão precisa ser conferida de novo.
 
 ## Evidência
 
