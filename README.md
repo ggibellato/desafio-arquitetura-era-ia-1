@@ -121,6 +121,36 @@ Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O
 - `adapters.gateway` e `tickets` ficam na fronteira (I = 0,50, D = 0,50) por natureza: só `main` os monta e cada um só depende da porta que implementa. Não foram acrescentados imports para baixar esse número.
 - As features subiram de D 0,20–0,25 para 0,33 com uma dependência melhor (uma abstração no lugar de dois módulos concretos e voláteis). O critério de pronto é a zona de dor, não o D de cada componente (revisão 2 do plano).
 
+### main
+
+![Main Sequence da main](metrics/results/main.png)
+
+| Componente | Ca | Ce | I | A | D | Zona de dor? |
+|---|---|---|---|---|---|---|
+| `ports` | 8 | 0 | 0,00 | 0,80 | 0,20 | não |
+| `schemas` | 5 | 0 | 0,00 | 0,00 | 1,00 | sim, exceção declarada (ADR 0001) |
+| `adapters.gateway` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) |
+| `adapters.memory_tasks` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) |
+| `tickets` | 1 | 1 | 0,50 | 0,00 | 0,50 | não (fronteira) |
+| `classification`, `extraction`, `report`, `suggestion` | 1 | 2 | 0,67 | 0,00 | 0,33 | não |
+| `main` | 0 | 9 | 1,00 | 0,00 | 0,00 | não |
+
+Fonte: [`metrics/results/main.csv`](metrics/results/main.csv).
+
+**Componente que chama o gateway:** [`app/helpdesk/adapters/gateway.py`](app/helpdesk/adapters/gateway.py) (`GatewayTextGenerator`). É o único que importa um cliente de modelo (o SDK `openai`, apontado para o gateway), nenhuma feature o importa, e só o ponto de composição (`app/helpdesk/main.py`) o monta e o entrega às features pelas portas.
+
+### O que mudou entre os três gráficos, e por quê
+
+| | v1-coupled | v2-decoupled | main |
+|---|---|---|---|
+| Na zona de dor | `config` (1,00), `llm` (0,80), `schemas` (1,00) | `schemas` | `schemas` |
+| Abstrações | nenhuma | `ports` (A = 1,00) | `ports` (A = 0,80) |
+| Do que as features dependem | `config` + `llm` (concretos e voláteis) | `ports` + `schemas` | `ports` + `schemas` |
+
+- **v1 → v2 (a refatoração):** `config` e `llm` saíram da zona porque **deixaram de existir**, e não porque ganharam um import. O modelo físico, as chaves e o provider foram para o gateway; o resto virou injeção explícita no ponto de composição (plano de refatoração). As features passaram a depender de uma abstração, que ficou sobre a reta.
+- **v2 → main (os modos de execução):** `ports` ganhou o que as features novas precisam: `TextStreamer` (a F2 em streaming, separada de quem só quer o texto inteiro), `TaskRunner` (o estado e o executor da F3 assíncrona) e a exceção `ModelUnavailable` (a falha explícita faz parte do contrato). Por isso o Ca dela foi de 6 para 8, e o A caiu de 1,00 para 0,80 com a exceção, que é uma classe concreta. Entrou um adaptador, `adapters.memory_tasks`, na mesma posição de fronteira dos outros adaptadores (ADR 0009, ADR 0010, ADR 0011).
+- **O que continua igual:** só `schemas` na zona de dor, como exceção declarada; nenhuma feature nem o componente do gateway entre as exceções. Os adaptadores (`adapters.gateway`, `adapters.memory_tasks`, `tickets`) ficam na fronteira (I = 0,50) por natureza: só o ponto de composição os monta, e cada um depende só da porta que implementa.
+
 ## Fluxos
 
 Como consumir cada feature pela borda (`http://localhost:8000`), no modo decidido no [ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md).

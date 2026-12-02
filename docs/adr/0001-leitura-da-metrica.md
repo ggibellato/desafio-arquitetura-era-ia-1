@@ -55,9 +55,22 @@ A exceção vale enquanto `schemas` continuar só com tipos de valor. Se ganhar 
 - A comparação entre as três medições é válida porque o script e a régua são os mesmos; mudar o script exige medir de novo as três versões.
 - A métrica aponta onde olhar; a refatoração é aceita pelo que melhora na estrutura, não só pelo número.
 
+## Leitura das três medições
+
+| | v1-coupled | v2-decoupled | main |
+|---|---|---|---|
+| Na zona de dor | `config`, `llm`, `schemas` | `schemas` | `schemas` |
+| Exceções declaradas | `schemas` | `schemas` | `schemas` |
+
+- A exceção continua sendo só `schemas`, e ele continua só com tipos de valor do contrato HTTP. Na `main`, a F2 deixou de usar o tipo da sugestão síncrona, que foi removido: `schemas` ficou menor, não ganhou lógica.
+- `config` e `llm` saíram da zona por eliminação (v2), e não por um import acrescentado (EXERCICIO.md:526).
+- Os adaptadores (`adapters.gateway`, `adapters.memory_tasks`, `tickets`) ficam na fronteira (I = 0,50, D = 0,50): o ponto de composição os monta, e cada um depende só da porta que implementa. Não são exceção, porque não estão na zona.
+- O script e a régua são os mesmos nas três medições: rodar o script da `main` sobre um checkout da `v1-coupled` reproduz o `v1-coupled.csv` byte a byte.
+
 ## Evidência
 
 ```bash
+python metrics/coupling.py app/helpdesk --name main          # a main
 git worktree add ../v1 v1-coupled
 python metrics/coupling.py ../v1/app/helpdesk --name v1-coupled
 git diff --exit-code metrics/results/v1-coupled.csv
