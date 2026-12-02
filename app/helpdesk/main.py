@@ -1,9 +1,11 @@
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from . import classification, extraction, report, suggestion
 from .adapters.gateway import GatewayTextGenerator
+from .ports import ModelUnavailable
 from .schemas import (Classification, OrderData, PeriodInput, ReplySuggestion, TicketInput,
                       TopicsReport)
 from .tickets import JsonlTicketSource
@@ -28,6 +30,15 @@ text_generator = GatewayTextGenerator(
 ticket_source = JsonlTicketSource(TICKETS_FILE)
 
 app = FastAPI(title="Helpdesk")
+
+
+@app.exception_handler(ModelUnavailable)
+def model_unavailable(request: Request, error: ModelUnavailable) -> JSONResponse:
+    # Falha explícita (ADR 0009): nenhum modelo pôde responder, nem o fraco onde ele
+    # existe. 503 porque é indisponibilidade temporária; o corpo segue o formato
+    # {"detail": ...} que a aplicação já usa nos outros erros.
+    return JSONResponse(status_code=503, content={
+        "detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."})
 
 
 @app.get("/health")

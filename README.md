@@ -115,14 +115,14 @@ Fonte: [`metrics/results/v2-decoupled.csv`](metrics/results/v2-decoupled.csv). O
 
 ## Tabela de capacidades
 
-A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir e cai para o equivalente do outro provider ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
+A aplicação pede uma capacidade lógica ao gateway; o gateway decide o modelo físico, repete o que vale repetir, cai para o equivalente do outro provider e, onde foi decidido, para um modelo fraco ([ADR 0003](docs/adr/0003-capacidades-logicas.md), [ADR 0008](docs/adr/0008-resiliencia-no-gateway.md), [ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)). Tudo isso está em [`gateway/config.yaml`](gateway/config.yaml).
 
 | Capacidade | Feature | Modelo primário | Fallback técnico | Política com modelo fraco | Timeout por tentativa | Máximo de tentativas por destino |
 |---|---|---|---|---|---|---|
-| `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | a definir (política de fallback com modelo fraco) | 5 s | primário: 2 · fallback técnico: 2 |
-| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | a definir | 20 s | primário: 2 · fallback técnico: 2 |
-| `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | a definir | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
-| `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | a definir | 5 s | primário: 2 · fallback técnico: 2 |
+| `ticket-classification` | F1 Classificar ticket | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | cai para `openai/gpt-fake-mini` | 5 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
+| `reply-suggestion` | F2 Sugerir resposta | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | cai para `anthropic/claude-fake-mini` | 20 s | primário: 2 · fallback técnico: 2 · modelo fraco: 2 |
+| `topics-report` | F3 Relatório de temas | `anthropic/claude-fake-large` | `openai/gpt-fake-large` | não tem: falha explícita | 20 s (por lote) | primário: 2 · fallback técnico: 2 |
+| `order-extraction` | F4 Extrair dados do pedido | `openai/gpt-fake-large` | `anthropic/claude-fake-large` | não tem: falha explícita | 5 s | primário: 2 · fallback técnico: 2 |
 
 O "máximo de tentativas" vale para erro `500` e `429` (1 tentativa + 1 retry, respeitando o `Retry-After`). Em **timeout**, o gateway não repete o mesmo destino: faz 1 tentativa e vai direto ao fallback. Outros erros (`400`, `401`) não são repetidos. A aplicação não repete nada (SDK com `max_retries=0`).
 
@@ -137,6 +137,29 @@ scripts/ambiente.sh reset
 ```
 
 Medido pela borda, com o primário da F1 em cada modo de falha: `error_500` → 200 em ~4 s (2 tentativas no primário); `error_429` → 200 em ~7,5 s (2 tentativas, com o `Retry-After` de 2 s); `timeout` → 200 em ~6 s (1 tentativa de 5 s no primário). O fallback técnico vai para o outro modelo `large`, que dá a mesma saída: a suíte de caracterização continua passando com o primário fora do ar.
+
+## Tabela de fallback
+
+O que cada feature faz quando nenhum modelo `large` responde (os dois em falha), decidido feature por feature pelo que o modelo fraco erra e por quem consome a resposta ([ADR 0009](docs/adr/0009-fallback-com-modelo-fraco.md)):
+
+| Feature | Sem modelo `large` | Status | Corpo | Por quê |
+|---|---|---|---|---|
+| F1 Classificar ticket | responde com o `gpt-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "category", "priority"}` | o cliente está esperando; o `mini` classificou igual ao `large` em 40 de 40 tickets |
+| F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "suggestion"}` (texto mais curto) | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
+| F3 Relatório de temas | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
+| F4 Extrair dados do pedido | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | automação sem revisão humana; o `mini` errou o número do pedido (formato válido) em 4 de 40 tickets e omitiu o produto em 12 |
+
+Se até o modelo fraco falhar, F1 e F2 também respondem `503` com o mesmo corpo. A comparação entre `large` e `mini` que sustenta a tabela é reproduzível com `python3 scripts/comparar_modelos.py` (cerca de 3 minutos; chama o provider simulado direto). Para conferir o comportamento:
+
+```bash
+scripts/ambiente.sh reset
+scripts/ambiente.sh falha openai error_500 gpt-fake-large
+scripts/ambiente.sh falha anthropic error_500 claude-fake-large
+scripts/ambiente.sh chamar F1     # status=200; calls: 2× gpt-fake-large 500, 2× claude-fake-large 500, gpt-fake-mini 200
+scripts/ambiente.sh chamar F4     # status=503 {"detail": "Nenhum modelo de IA disponível ..."}; nenhuma chamada a mini
+scripts/ambiente.sh calls
+scripts/ambiente.sh reset
+```
 
 ## Troca de modelo
 

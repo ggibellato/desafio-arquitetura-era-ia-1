@@ -2,11 +2,25 @@ from datetime import date
 from typing import Protocol
 
 
+class ModelUnavailable(Exception):
+    """Nenhum modelo pôde atender a capacidade (a cadeia de fallback acabou).
+
+    Faz parte do contrato da porta: quem implementa `TextGenerator` traduz as
+    falhas do seu meio de acesso para esta exceção, e o ponto de composição a
+    transforma numa falha explícita para o cliente.
+    """
+
+    def __init__(self, capability: str):
+        super().__init__(f"nenhum modelo disponível para a capacidade '{capability}'")
+        self.capability = capability
+
+
 class TextGenerator(Protocol):
     """O que as features precisam de um modelo: gerar texto para uma tarefa.
 
     `capability` é o nome lógico da capacidade no gateway (ex.: "ticket-classification").
     Quem implementa decide como chegar ao modelo; as features não sabem qual é.
+    Quando nenhum modelo consegue responder, levanta `ModelUnavailable`.
     """
 
     def complete(self, capability: str, task: str, content: str) -> str: ...

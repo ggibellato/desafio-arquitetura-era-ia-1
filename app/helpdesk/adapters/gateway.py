@@ -1,6 +1,6 @@
-from openai import OpenAI
+from openai import APIError, OpenAI
 
-from ..ports import TextGenerator
+from ..ports import ModelUnavailable, TextGenerator
 
 
 class GatewayTextGenerator(TextGenerator):
@@ -21,9 +21,14 @@ class GatewayTextGenerator(TextGenerator):
         self._max_output_tokens = max_output_tokens
 
     def complete(self, capability: str, task: str, content: str) -> str:
-        response = self._client.chat.completions.create(
-            model=capability,
-            max_tokens=self._max_output_tokens,
-            messages=[{"role": "user", "content": f"TASK: {task}\n{content}"}],
-        )
+        # Quando o gateway devolve erro, a cadeia dele (retry, fallback técnico e,
+        # se a capacidade tiver, modelo fraco) já acabou: não há o que repetir aqui.
+        try:
+            response = self._client.chat.completions.create(
+                model=capability,
+                max_tokens=self._max_output_tokens,
+                messages=[{"role": "user", "content": f"TASK: {task}\n{content}"}],
+            )
+        except APIError as error:  # status de erro, conexão recusada ou timeout
+            raise ModelUnavailable(capability) from error
         return response.choices[0].message.content
