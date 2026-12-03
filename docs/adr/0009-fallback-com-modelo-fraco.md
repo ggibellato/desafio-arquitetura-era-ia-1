@@ -6,7 +6,7 @@
 
 ## Contexto
 
-Com o fallback técnico (ADR 0008), cada capacidade sobrevive à queda de um provider. Quando os dois modelos `large` estão fora, sobra uma escolha que o enunciado trata como decisão de produto, e não de infraestrutura: responder com um modelo `mini` ou falhar explicitamente (EXERCICIO.md:242). A pergunta é "uma resposta pior é melhor que nenhuma resposta, para quem consome esta feature?" (EXERCICIO.md:532).
+Com o fallback técnico (ADR 0008), cada capacidade sobrevive à queda de um provider. Quando os dois modelos `large` estão fora, sobra uma escolha que o enunciado trata como decisão de produto, e não de infraestrutura: responder com um modelo `mini` ou falhar explicitamente (enunciado, requisito 5). A pergunta é "uma resposta pior é melhor que nenhuma resposta, para quem consome esta feature?" (enunciado, "Dicas finais").
 
 Antes desta decisão, sem nenhum `large`, as quatro features respondiam `500 Internal Server Error` em texto puro: a exceção do SDK vazava da aplicação, sem status nem motivo que o cliente pudesse tratar.
 
@@ -36,28 +36,28 @@ Implementação: o modelo fraco é o último destino da cadeia de fallback do ga
 
 ### F1 Classificar ticket: cai para o `mini`
 
-- **Quem consome:** o cliente, esperando a confirmação na tela, na abertura do ticket (EXERCICIO.md:129).
+- **Quem consome:** o cliente, esperando a confirmação na tela, na abertura do ticket (enunciado, "O contrato do helpdesk").
 - **O que o `mini` muda:** nada na amostra (40/40 iguais), e ainda responde mais rápido.
 - **Custo de errar × de não responder:** uma classificação fora do esperado ainda passa pela triagem humana depois; ficar sem confirmação justamente na instabilidade dos providers é a falha mais visível para o cliente.
 - **Destino fraco:** `openai/gpt-fake-mini`.
 
 ### F2 Sugerir resposta: cai para o `mini`
 
-- **Quem consome:** o atendente, que lê e edita o texto assim que ele aparece (EXERCICIO.md:136).
+- **Quem consome:** o atendente, que lê e edita o texto assim que ele aparece (enunciado, "O contrato do helpdesk").
 - **O que o `mini` muda:** o mesmo conteúdo, com menos texto. O erro é de estilo, não de fato.
 - **Custo de errar × de não responder:** há um humano revisando; uma sugestão mais curta que ele edita é melhor que a tela vazia no momento em que a fila cresce.
 - **Destino fraco:** `anthropic/claude-fake-mini`.
 
 ### F3 Relatório de temas: falha explícita
 
-- **Quem consome:** um painel interno; ninguém fica esperando (EXERCICIO.md:143).
+- **Quem consome:** um painel interno; ninguém fica esperando (enunciado, "O contrato do helpdesk").
 - **O que o `mini` muda:** nada nos 3 lotes comparados.
 - **Custo de errar × de não responder:** como ninguém está esperando, atrasar o relatório custa pouco; já um relatório de gestão que mistura lotes processados por modelos diferentes, sem avisar o leitor, custa confiança no número. A amostra de 3 lotes é pequena para garantir o mês inteiro. Falhar com motivo e pedir de novo quando um `large` voltar preserva a qualidade.
 - **Sem destino fraco.**
 
 ### F4 Extrair dados do pedido: falha explícita
 
-- **Quem consome:** uma automação de troca e devolução, sem revisão humana; um campo errado gera uma troca errada, que custa frete, estoque e cliente (EXERCICIO.md:150).
+- **Quem consome:** uma automação de troca e devolução, sem revisão humana; um campo errado gera uma troca errada, que custa frete, estoque e cliente (enunciado, "O contrato do helpdesk").
 - **O que o `mini` muda:** 4 de 40 pedidos com o número errado (o da nota fiscal), em formato válido, e 12 de 40 sem produto.
 - **Custo de errar × de não responder:** em dinheiro, um número de pedido errado é uma troca enviada para o pedido de outra pessoa: frete de ida e volta, item fora do estoque e dois clientes afetados. Sem humano no meio, nada barra o erro. Parar a automação e reprocessar quando um `large` voltar é mais barato.
 - **Sem destino fraco.**

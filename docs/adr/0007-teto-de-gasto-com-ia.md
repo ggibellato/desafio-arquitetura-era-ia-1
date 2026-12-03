@@ -6,7 +6,7 @@
 
 ## Contexto
 
-Na `v1`, nada limitava o gasto com IA: o diagnóstico mostrou que um único pedido do relatório do mês, mesmo terminando em `504` na borda, segue gastando por cerca de 6 minutos (34 chamadas, cerca de US$ 0,85; Dor 1 do README). Um bug, um laço ou um cliente insistente pode transformar isso em gasto sem teto, e só apareceria na fatura do provider. Com o gateway, gasto e uso passam a ser controlados num lugar só (EXERCICIO.md:233), por chave (ADR 0004).
+Na `v1`, nada limitava o gasto com IA: o diagnóstico mostrou que um único pedido do relatório do mês, mesmo terminando em `504` na borda, segue gastando por cerca de 6 minutos (34 chamadas, cerca de US$ 0,85; Dor 1 do README). Um bug, um laço ou um cliente insistente pode transformar isso em gasto sem teto, e só apareceria na fatura do provider. Com o gateway, gasto e uso passam a ser controlados num lugar só (enunciado, requisito 5), por chave (ADR 0004).
 
 ## Opções consideradas
 

@@ -10,7 +10,7 @@ class InMemoryTaskRunner(TaskRunner):
 
     Cada trabalho roda numa thread do executor, fora da requisição que o pediu.
     O estado se perde se a aplicação reiniciar: sobreviver a reinício com
-    tarefas em andamento está fora de escopo (EXERCICIO.md:299). Exige um único
+    tarefas em andamento está fora de escopo no enunciado. Exige um único
     processo da aplicação, porque cada processo teria o seu próprio registro.
     """
 

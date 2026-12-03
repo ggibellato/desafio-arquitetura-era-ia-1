@@ -6,7 +6,7 @@
 
 ## Contexto
 
-As chaves virtuais (ADR 0004) precisam existir assim que o ambiente sobe, sem nenhum passo manual (EXERCICIO.md:246), porque o corretor sobe tudo com um comando e já usa a aplicação. No LiteLLM v1.102.1 elas não podem ser declaradas no `config.yaml`: só nascem pela API `/key/generate`, chamada com a chave mestra depois que o gateway e o banco estão prontos. Cada serviço novo no compose precisa de ADR (EXERCICIO.md:289).
+As chaves virtuais (ADR 0004) precisam existir assim que o ambiente sobe, sem nenhum passo manual (enunciado, requisito 5), porque o corretor sobe tudo com um comando e já usa a aplicação. No LiteLLM v1.102.1 elas não podem ser declaradas no `config.yaml`: só nascem pela API `/key/generate`, chamada com a chave mestra depois que o gateway e o banco estão prontos. Cada serviço novo no compose precisa de ADR (enunciado, "Restrições").
 
 ## Opções consideradas
 

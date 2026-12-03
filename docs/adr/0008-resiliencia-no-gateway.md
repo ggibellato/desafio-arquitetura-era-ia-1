@@ -6,7 +6,7 @@
 
 ## Contexto
 
-O enunciado exige, para toda capacidade, timeout explícito, retry limitado com backoff para falhas transitórias e fallback técnico para um destino equivalente em outro provider, com o número máximo de tentativas por destino declarado no README (EXERCICIO.md:241). Cada mecanismo pode morar no gateway ou na aplicação, desde que o ADR diga onde (EXERCICIO.md:244). Toda feature síncrona tem de responder com sucesso via fallback, ou com erro explícito, em até 15 s quando o provider trava (EXERCICIO.md:265, 408), e a borda corta em 30 s sem bytes.
+O enunciado exige, para toda capacidade, timeout explícito, retry limitado com backoff para falhas transitórias e fallback técnico para um destino equivalente em outro provider, com o número máximo de tentativas por destino declarado no README (requisito 5). Cada mecanismo pode morar no gateway ou na aplicação, desde que o ADR diga onde (enunciado, requisito 5). Toda feature síncrona tem de responder com sucesso via fallback, ou com erro explícito, em até 15 s quando o provider trava (enunciado, requisito 6 e "Critérios de Aceite"), e a borda corta em 30 s sem bytes.
 
 Medido sem nenhuma configuração de resiliência (LiteLLM v1.102.1), com o primário de uma capacidade em cada modo de falha do provider simulado:
 
@@ -16,7 +16,7 @@ Medido sem nenhuma configuração de resiliência (LiteLLM v1.102.1), com o prim
 | `error_429` | 3, todas no primário | `429` em 6,5–8,8 s, sem tentar o outro provider |
 | `timeout` | 1, presa | sem resposta: o timeout padrão do gateway é de 6.000 s |
 
-Dentro do gateway há duas camadas que podem repetir (o roteador e o cliente SDK interno de cada chamada) e, na aplicação, uma terceira (o SDK `openai`). Retries em mais de uma camada se multiplicam (EXERCICIO.md:246): com o SDK da aplicação no padrão, foram 9 tentativas no provider para uma única requisição (plano de refatoração, revisão 1).
+Dentro do gateway há duas camadas que podem repetir (o roteador e o cliente SDK interno de cada chamada) e, na aplicação, uma terceira (o SDK `openai`). Retries em mais de uma camada se multiplicam (enunciado, requisito 5): com o SDK da aplicação no padrão, foram 9 tentativas no provider para uma única requisição (plano de refatoração, revisão 1).
 
 ## Opções consideradas
 

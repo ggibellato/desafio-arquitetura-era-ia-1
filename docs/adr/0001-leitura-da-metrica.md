@@ -6,7 +6,7 @@
 
 ## Contexto
 
-A refatoração da `v1-coupled` precisa de um critério de pronto observável, e não de opinião (EXERCICIO.md:206). A métrica é a Main Sequence, com a régua fixa do requisito 3 (EXERCICIO.md:212), aplicada igual nas três medições (`v1-coupled`, `v2-decoupled`, `main`). A régua deixa alguns detalhes de implementação em aberto, e a fórmula coloca na zona de dor qualquer módulo concreto sem dependências que seja importado por alguém (I = 0, A = 0 → D = 1), inclusive tipos de valor que quase nunca mudam (EXERCICIO.md:213).
+A refatoração da `v1-coupled` precisa de um critério de pronto observável, e não de opinião (enunciado, requisito 3). A métrica é a Main Sequence, com a régua fixa do requisito 3 (enunciado, requisito 3), aplicada igual nas três medições (`v1-coupled`, `v2-decoupled`, `main`). A régua deixa alguns detalhes de implementação em aberto, e a fórmula coloca na zona de dor qualquer módulo concreto sem dependências que seja importado por alguém (I = 0, A = 0 → D = 1), inclusive tipos de valor que quase nunca mudam (enunciado, requisito 3).
 
 Medição da `v1-coupled` (`metrics/results/v1-coupled.csv`): `config` (Ca 6, D 1,00), `schemas` (Ca 5, D 1,00) e `llm` (Ca 4, Ce 1, D 0,80) estão na zona de dor; nenhum módulo tem classe abstrata.
 
@@ -21,7 +21,7 @@ Componentes concretos e estáveis na zona de dor (`schemas`):
 
 1. Declarar como estável por natureza, com justificativa.
 2. Reduzir o Ca de `schemas` (só a camada HTTP o importa): continua I = 0 e D = 1, não sai da zona.
-3. Fazer `schemas` importar algo ou transformar os modelos em `Protocol` para mexer em I ou A: é desenhar o código pela fórmula (EXERCICIO.md:526).
+3. Fazer `schemas` importar algo ou transformar os modelos em `Protocol` para mexer em I ou A: é desenhar o código pela fórmula (enunciado, "Dicas finais").
 
 ## Decisão
 
@@ -45,7 +45,7 @@ Componentes concretos e estáveis na zona de dor (`schemas`):
 
 Não são exceção, e precisam sair da zona pela refatoração:
 
-- `llm`: é o componente que fala com os modelos e, na `v2`, vai chamar o gateway; o enunciado proíbe declará-lo (EXERCICIO.md:213, 385).
+- `llm`: é o componente que fala com os modelos e, na `v2`, vai chamar o gateway; o enunciado proíbe declará-lo (enunciado, requisito 3 e "Critérios de Aceite").
 - `config`: carrega provider e modelo de cada feature, o detalhe mais volátil do sistema (Dor 4 do diagnóstico). Está na zona porque é concreto e todos dependem dele, e isso é exatamente o problema.
 
 A exceção vale enquanto `schemas` continuar só com tipos de valor. Se ganhar lógica ou detalhe de infraestrutura, deixa de ser estável por natureza e esta decisão precisa ser revista.
@@ -63,7 +63,7 @@ A exceção vale enquanto `schemas` continuar só com tipos de valor. Se ganhar 
 | Exceções declaradas | `schemas` | `schemas` | `schemas` |
 
 - A exceção continua sendo só `schemas`, e ele continua só com tipos de valor do contrato HTTP. Na `main`, a F2 deixou de usar o tipo da sugestão síncrona, que foi removido: `schemas` ficou menor, não ganhou lógica.
-- `config` e `llm` saíram da zona por eliminação (v2), e não por um import acrescentado (EXERCICIO.md:526).
+- `config` e `llm` saíram da zona por eliminação (v2), e não por um import acrescentado (enunciado, "Dicas finais").
 - Os adaptadores (`adapters.gateway`, `adapters.memory_tasks`, `tickets`) ficam na fronteira (I = 0,50, D = 0,50): o ponto de composição os monta, e cada um depende só da porta que implementa. Não são exceção, porque não estão na zona.
 - O script e a régua são os mesmos nas três medições: rodar o script da `main` sobre um checkout da `v1-coupled` reproduz o `v1-coupled.csv` byte a byte.
 

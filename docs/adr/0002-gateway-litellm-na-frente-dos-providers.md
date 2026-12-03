@@ -8,12 +8,12 @@
 
 Na `v1-coupled`, a aplicação chama os SDKs dos providers direto (`app/helpdesk/llm.py`), com as chaves dos providers e o nome físico de cada modelo no código (`app/helpdesk/config.py`). O diagnóstico do README mostra o custo disso: trocar um modelo exige mudar código e reconstruir a aplicação (Dor 4), e com um provider fora do ar a feature cai sem tentar o outro (Dor 3). Na métrica, `llm` e `config` estão na zona de dor (ADR 0001).
 
-O enunciado pede um gateway como serviço `gateway` no compose, com configuração versionada em `gateway/` (EXERCICIO.md:235), que entregue capacidades lógicas, credenciais fora da aplicação, troca de modelo por configuração, governança, resiliência e fallback (EXERCICIO.md:237-242). Na `v2-decoupled`, o mínimo é a aplicação chamar os modelos só pelo gateway, com nomes lógicos e uma chave do próprio gateway (EXERCICIO.md:226).
+O enunciado pede um gateway como serviço `gateway` no compose, com configuração versionada em `gateway/` (requisito 5), que entregue capacidades lógicas, credenciais fora da aplicação, troca de modelo por configuração, governança, resiliência e fallback (enunciado, requisito 5). Na `v2-decoupled`, o mínimo é a aplicação chamar os modelos só pelo gateway, com nomes lógicos e uma chave do próprio gateway (enunciado, requisito 4).
 
 ## Opções consideradas
 
 1. **LiteLLM Proxy** (`ghcr.io/berriai/litellm:v1.102.1`) como serviço próprio no compose. Fala o formato OpenAI com a aplicação e traduz para OpenAI e Anthropic; tem nomes lógicos (`model_name`), chave mestra, chaves virtuais com orçamento e limite, retries e fallbacks na configuração. A versão foi testada contra o provider simulado (`provider-fake/README.md`, seção "Usando com o LiteLLM Proxy").
-2. **Biblioteca dentro da aplicação** (ex.: o SDK do LiteLLM importado em `app/`). Sem serviço a mais, mas as chaves dos providers continuariam no ambiente do `app`, o que a restrição proíbe (EXERCICIO.md:285), e trocar modelo exigiria reiniciar a aplicação (EXERCICIO.md:239).
+2. **Biblioteca dentro da aplicação** (ex.: o SDK do LiteLLM importado em `app/`). Sem serviço a mais, mas as chaves dos providers continuariam no ambiente do `app`, o que a restrição proíbe (enunciado, "Restrições"), e trocar modelo exigiria reiniciar a aplicação (enunciado, requisito 5).
 3. **Outro gateway em contêiner** (outra imagem pública de AI gateway). Possível, mas sem a versão já testada contra o provider simulado e com mais risco de passar tempo em ferramenta, e não em arquitetura.
 
 ## Decisão
@@ -38,7 +38,7 @@ cliente → edge (8000) → app (8080) → gateway (4000) → provider-fake (809
 - Na `v2-decoupled`, a aplicação tinha poder de administração no gateway (chave mestra). Resolvido pelo ADR 0004.
 - Sem banco (como na `v2-decoupled`), uma chave desconhecida era recusada com `400 "No connected db."`; com o banco (ADR 0005), com `401`. Sem chave, `401`. Em todos os casos a requisição não chega ao provider.
 - Chaves virtuais e orçamento exigem um banco: Postgres, ADR 0005.
-- Retries configurados no gateway e num SDK usado pela aplicação se multiplicam (EXERCICIO.md:246): por isso o adaptador da aplicação usa o SDK `openai` com `max_retries=0` (plano de refatoração, revisão 1).
+- Retries configurados no gateway e num SDK usado pela aplicação se multiplicam (enunciado, requisito 5): por isso o adaptador da aplicação usa o SDK `openai` com `max_retries=0` (plano de refatoração, revisão 1).
 
 ## Evidência
 

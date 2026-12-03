@@ -6,12 +6,12 @@
 
 ## Contexto
 
-O requisito de governança exige uma chave com orçamento e outra com limite de requisições (EXERCICIO.md:240). No LiteLLM (ADR 0002), chaves virtuais, orçamento e gasto por chave só existem com um banco conectado: sem ele, `/key/generate` não funciona e qualquer chave diferente da mestra é recusada com `400 "No connected db."`. O enunciado já antecipa isso (EXERCICIO.md:246) e exige um ADR para cada serviço novo no compose (EXERCICIO.md:289).
+O requisito de governança exige uma chave com orçamento e outra com limite de requisições (enunciado, requisito 5). No LiteLLM (ADR 0002), chaves virtuais, orçamento e gasto por chave só existem com um banco conectado: sem ele, `/key/generate` não funciona e qualquer chave diferente da mestra é recusada com `400 "No connected db."`. O enunciado já antecipa isso (requisito 5) e exige um ADR para cada serviço novo no compose (enunciado, "Restrições").
 
 ## Opções consideradas
 
 1. **Postgres** (`postgres:17-alpine`) como serviço `gateway-db`, com volume nomeado.
-2. **Banco gerenciado externo.** Fora de questão: o fluxo do avaliador não pode depender de serviço externo (EXERCICIO.md:288).
+2. **Banco gerenciado externo.** Fora de questão: o fluxo do avaliador não pode depender de serviço externo (enunciado, "Restrições").
 3. **Sem banco**, só chave mestra. Não atende o requisito de governança.
 
 ## Decisão

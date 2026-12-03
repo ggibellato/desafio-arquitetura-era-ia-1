@@ -6,11 +6,11 @@
 
 ## Contexto
 
-Com o gateway (ADR 0002), a aplicação só conhece nomes lógicos; nenhum nome de modelo físico (`gpt-fake-*`, `claude-fake-*`) pode aparecer em `app/` (EXERCICIO.md:237), e trocar o modelo de uma capacidade tem de exigir só a configuração do gateway (EXERCICIO.md:239). Na `v2-decoupled`, cada capacidade tem um modelo `large` por trás, porque um `mini` muda as saídas que a suíte de caracterização fixou (EXERCICIO.md:227).
+Com o gateway (ADR 0002), a aplicação só conhece nomes lógicos; nenhum nome de modelo físico (`gpt-fake-*`, `claude-fake-*`) pode aparecer em `app/` (enunciado, requisito 5), e trocar o modelo de uma capacidade tem de exigir só a configuração do gateway (enunciado, requisito 5). Na `v2-decoupled`, cada capacidade tem um modelo `large` por trás, porque um `mini` muda as saídas que a suíte de caracterização fixou (enunciado, requisito 4).
 
 Fatos que pesam na granularidade:
 
-- O fallback com modelo fraco é decidido feature por feature (EXERCICIO.md:241).
+- O fallback com modelo fraco é decidido feature por feature (enunciado, requisito 5).
 - Na `v1`, F1 e F4 usam o mesmo modelo (`gpt-fake-large`), e F2 e F3 o mesmo (`claude-fake-large`).
 - No reconhecimento do provider simulado, antes da refatoração, o `gpt-fake-mini` acertou a classificação da F1 mas errou a extração da F4 quando havia uma nota fiscal de 6 dígitos antes do pedido (devolveu `#530720` em vez de `#605065`), um erro que passa na validação de formato da aplicação. F1 e F4 podem precisar de políticas diferentes mesmo usando o mesmo modelo.
 

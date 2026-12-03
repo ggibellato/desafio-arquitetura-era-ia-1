@@ -10,7 +10,7 @@ O helpdesk tem quatro features com IA, e na versão recebida cada uma chamava o 
 
 ## Diagnóstico da v1
 
-Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](../../tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
+Medido em 2026-12-01 contra a aplicação recebida (`app/` idêntico ao commit `a1aedd7` do repositório base), sempre pela borda (`localhost:8000`). Cada cenário começa com `curl -s -X POST localhost:8090/admin/reset`. Os modelos e os números de tokens vêm do `/admin/calls`. Os arquivos citados (`app/helpdesk/llm.py`, `config.py` etc.) são os da tag [`v1-coupled`](https://github.com/ggibellato/desafio-arquitetura-era-ia-1/tree/v1-coupled/app/helpdesk); `llm.py` e `config.py` deixaram de existir na refatoração.
 
 Antes das dores, um fato que explica várias delas: o app cria os clientes dos SDKs sem configurar timeout nem retries (`app/helpdesk/llm.py:8-9`), então valem os padrões dos pacotes instalados na imagem (`openai 3.19.0` e `anthropic 1.8.0`, arquivo `_constants.py` de cada um):
 
@@ -102,7 +102,7 @@ curl -s "localhost:8090/admin/calls?last=20"   # acompanhar por ~16 minutos
 
 ### Dor 4 — Trocar o modelo de uma feature exige mudar código e reconstruir a aplicação
 
-Demonstração com uma alteração **temporária**, desfeita em seguida (EXERCICIO.md, requisito 1):
+Demonstração com uma alteração **temporária**, desfeita em seguida (enunciado, requisito 1):
 
 ```bash
 # 1) troca o modelo da F1 no código
@@ -144,7 +144,7 @@ A porta de entrada é a borda (`edge`, nginx) em `http://localhost:8000`. O prov
 
 ### Testes de caracterização
 
-Fixam o comportamento da aplicação recebida (tag `v1-coupled`) pela API HTTP, pela borda: status, `Content-Type` e o corpo inteiro das 4 features, com casos de erro de entrada. Com o ambiente no ar, num venv com Python 3.12:
+Fixam o comportamento da aplicação recebida (tag `v1-coupled`) pela API HTTP, pela borda: status, `Content-Type` e o corpo inteiro das 4 features, com casos de erro de entrada. A suíte é idêntica nas tags `v1-coupled` e `v2-decoupled` e passa nas duas. Na `main`, os testes da F2 e da F3 seguem o contrato novo (streaming e assíncrono), mas comparam o resultado com as mesmas respostas gravadas na `v1`: o texto da sugestão e o relatório não mudaram, só a forma de entrega. Com o ambiente no ar, num venv com Python 3.12:
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -r tests/requirements.txt
@@ -155,7 +155,7 @@ A suíte começa com um `POST /admin/reset` no provider simulado (modo normal). 
 
 ### Testes da `main`
 
-A suíte de caracterização é o registro do contrato antigo e não muda entre as tags `v1-coupled` e `v2-decoupled`. O que a `main` acrescentou (modos de execução, fallback, falha explícita e tempos) fica em `tests/main/`, também pela borda, usando os endpoints `/admin` do provider simulado para provocar falhas (cada teste zera o provider antes e depois):
+O que a `main` acrescentou (modos de execução, fallback, falha explícita e tempos) fica em `tests/main/`, também pela borda, usando os endpoints `/admin` do provider simulado para provocar falhas (cada teste zera o provider antes e depois). Leva cerca de 3,5 minutos, porque inclui o relatório do mês e os cenários com provider travado:
 
 ```bash
 pytest tests/main -q
@@ -223,7 +223,7 @@ Main Sequence (Robert C. Martin), com a régua fixa do requisito 3 e as regras d
 Fonte: [`metrics/results/v1-coupled.csv`](metrics/results/v1-coupled.csv). Leitura:
 
 - Nenhuma classe abstrata em toda a aplicação (A = 0 em todos): as features dependem de coisas concretas, sem nenhum contrato no meio.
-- `llm` está na zona de dor e é o problema central: quatro features dependem dele, e ele concentra o provider, o SDK e o formato de cada API. Qualquer troca de provider ou de SDK passa por ele e se propaga para as features. É o componente que vai chamar o gateway, por isso não pode ser declarado exceção (EXERCICIO.md:213).
+- `llm` está na zona de dor e é o problema central: quatro features dependem dele, e ele concentra o provider, o SDK e o formato de cada API. Qualquer troca de provider ou de SDK passa por ele e se propaga para as features. É o componente que vai chamar o gateway, por isso não pode ser declarado exceção (enunciado, requisito 3).
 - `config` está na zona de dor porque todas as features e o `llm` leem dele nome de provider e de modelo, o detalhe mais volátil do sistema. Não é "estável por natureza": muda a cada troca de modelo (Dor 4).
 - `schemas` está na zona pela fórmula: são os tipos de entrada e saída da API (modelos pydantic), concretos e importados por quase todos. Está declarado como estável por natureza no ADR 0001: só muda se o contrato externo mudar.
 
@@ -310,7 +310,7 @@ O que cada feature faz quando nenhum modelo `large` responde (os dois em falha),
 | Feature | Sem modelo `large` | Status | Corpo | Por quê |
 |---|---|---|---|---|
 | F1 Classificar ticket | responde com o `gpt-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "category", "priority"}` | o cliente está esperando; o `mini` classificou igual ao `large` em 40 de 40 tickets |
-| F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo contrato: `{"ticket_id", "suggestion"}` (texto mais curto) | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
+| F2 Sugerir resposta | responde com o `claude-fake-mini` | `200` | o mesmo stream (`text/event-stream`): trechos `{"chunk": ...}` e `event: end`, com um texto mais curto | o atendente revisa e edita; o `mini` cobre os mesmos pontos, com menos texto |
 | F3 Relatório de temas | falha explícita | `202` no pedido; depois a tarefa vai para `failed` | status: `{"state": "failed", "progress": "...", "reason": "Nenhum modelo de IA disponível para gerar o relatório. Peça de novo em instantes."}` | ninguém está esperando; um relatório com lotes de modelos diferentes não avisaria o leitor |
 | F4 Extrair dados do pedido | falha explícita | `503` | `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` | automação sem revisão humana; o `mini` errou o número do pedido (formato válido) em 4 de 40 tickets e omitiu o produto em 12 |
 
@@ -368,21 +368,6 @@ data: {"ticket_id": "TK-00042"}
 - **Sem modelo nenhum:** a falha acontece antes do primeiro trecho, quando o status ainda não saiu: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}`, como em F1 e F4.
 - Para ver o tempo do primeiro trecho: `curl -sN -o /dev/null -w '%{time_starttransfer}s até o 1º byte, %{time_total}s no total\n' ...` (mesmos parâmetros).
 
-### F4 Extrair dados do pedido: síncrono
-
-```bash
-curl -s -X POST localhost:8000/tickets/extraction \
-  -H 'Content-Type: application/json' \
-  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}'
-# 200 {"ticket_id":"TK-00042","order_number":"#481516","product":null}
-```
-
-- Modo normal: ~1,2 s. Primário travado: ~6 s pelo fallback técnico.
-- Sem nenhum `large`: `503` com o mesmo corpo da F1, sem chamar modelo fraco (ADR 0009); com os dois `large` travados, em ~11–13 s.
-- Quem consome a F4 (a automação de troca) trata o `503` como "reprocessar depois".
-
-Para medir o tempo pela borda: acrescente `-o /dev/null -w '%{http_code} %{time_total}s\n'` ao `curl`.
-
 ### F3 Relatório de temas: assíncrono (Asynchronous Request-Reply)
 
 O pedido é aceito na hora; o relatório é processado fora da requisição e buscado depois. O painel consulta a URL de status no ritmo do `Retry-After` (não há callback).
@@ -410,7 +395,22 @@ curl -s localhost:8000/reports/topics/778549a1cd5f
 - O `POST` responde em ~20 ms (limite: 1 s). O mês (5.000 tickets, 34 lotes de 150) fica pronto em ~1,5 min: até 4 lotes rodam ao mesmo tempo, e o resultado é agregado na ordem dos lotes, então o mesmo período dá sempre o mesmo relatório ([ADR 0011](docs/adr/0011-estado-e-execucao-da-f3.md)).
 - Erros de entrada continuam síncronos: período invertido ou data inválida → `422` na hora. Id desconhecido → `404` no status e no resultado.
 - Sem nenhum `large` (a F3 não tem modelo fraco) ou com os dois providers fora: a tarefa vai para `failed` com o motivo; medido em ~11 s com os dois providers inteiros em `error_500`. Uma tarefa nunca fica presa em `running`: cada chamada tem prazo de 25 s na aplicação, e qualquer erro encerra a tarefa.
-- As tarefas vivem na memória da aplicação: um reinício do serviço `app` perde as que estavam em andamento (fora de escopo, EXERCICIO.md:299). Pedidos iguais criam tarefas diferentes (deduplicar também é fora de escopo).
+- As tarefas vivem na memória da aplicação: um reinício do serviço `app` perde as que estavam em andamento (fora de escopo, enunciado, "Fora de escopo"). Pedidos iguais criam tarefas diferentes (deduplicar também é fora de escopo).
+
+### F4 Extrair dados do pedido: síncrono
+
+```bash
+curl -s -X POST localhost:8000/tickets/extraction \
+  -H 'Content-Type: application/json' \
+  -d '{"ticket_id": "TK-00042", "text": "Meu pedido #481516 não chegou e já passou do prazo, urgente"}'
+# 200 {"ticket_id":"TK-00042","order_number":"#481516","product":null}
+```
+
+- Modo normal: ~1,2 s. Primário travado: ~6 s pelo fallback técnico.
+- Sem nenhum `large`: `503` com o mesmo corpo da F1, sem chamar modelo fraco (ADR 0009); com os dois `large` travados, em ~11–13 s.
+- Quem consome a F4 (a automação de troca) trata o `503` como "reprocessar depois".
+
+Para medir o tempo pela borda: acrescente `-o /dev/null -w '%{http_code} %{time_total}s\n'` ao `curl`.
 
 ## Troca de modelo
 

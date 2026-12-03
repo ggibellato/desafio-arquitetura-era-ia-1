@@ -6,13 +6,13 @@
 
 ## Contexto
 
-O enunciado exige governança mínima no gateway: pelo menos uma chave com orçamento e uma com limite de requisições, e uma requisição fora do limite recusada antes de chegar ao provider (EXERCICIO.md:240, 398). Na `v2-decoupled`, a aplicação usava a chave mestra do gateway (ADR 0002), que não tem orçamento nem limite e ainda dá poder de administração a quem a tem.
+O enunciado exige governança mínima no gateway: pelo menos uma chave com orçamento e uma com limite de requisições, e uma requisição fora do limite recusada antes de chegar ao provider (requisito 5 e "Critérios de Aceite"). Na `v2-decoupled`, a aplicação usava a chave mestra do gateway (ADR 0002), que não tem orçamento nem limite e ainda dá poder de administração a quem a tem.
 
 Fatos que pesam (LiteLLM v1.102.1, conferidos na imagem e medidos):
 
 - Chave virtual, orçamento (`max_budget`, `budget_duration`) e limite (`rpm_limit`) existem por chave, mas exigem o banco do gateway (ADR 0005).
 - Chaves virtuais não podem ser declaradas no `config.yaml`: nascem pela API `/key/generate`, que aceita um valor fixo de chave.
-- Sem preço declarado por modelo, o gateway calcula custo zero e nenhum orçamento estoura (EXERCICIO.md:246).
+- Sem preço declarado por modelo, o gateway calcula custo zero e nenhum orçamento estoura (enunciado, requisito 5).
 
 ## Opções consideradas
 

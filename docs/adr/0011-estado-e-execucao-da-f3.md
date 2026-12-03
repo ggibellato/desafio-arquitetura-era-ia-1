@@ -6,13 +6,13 @@
 
 ## Contexto
 
-A F3 passou a assíncrona (ADR 0010): o pedido é aceito na hora (`202`, `Location`, `Retry-After`), a URL de status mostra `pending`, `running` ou `failed` com o motivo, e redireciona (`303`) para o resultado quando a tarefa chega a `done`. Uma tarefa que não consegue terminar chega a `failed` em até 60 s e nunca fica presa em `running` (EXERCICIO.md:264, 407). Isso exige duas peças que a aplicação não tinha: o **estado das tarefas** e um **executor** que roda os lotes fora da requisição.
+A F3 passou a assíncrona (ADR 0010): o pedido é aceito na hora (`202`, `Location`, `Retry-After`), a URL de status mostra `pending`, `running` ou `failed` com o motivo, e redireciona (`303`) para o resultado quando a tarefa chega a `done`. Uma tarefa que não consegue terminar chega a `failed` em até 60 s e nunca fica presa em `running` (enunciado, requisito 6 e "Critérios de Aceite"). Isso exige duas peças que a aplicação não tinha: o **estado das tarefas** e um **executor** que roda os lotes fora da requisição.
 
 Fatos que pesam:
 
-- Sobreviver a um reinício da aplicação com tarefas em andamento está fora de escopo (EXERCICIO.md:299); deduplicar pedidos iguais também (EXERCICIO.md:302).
-- Cada serviço novo no compose exige um ADR que o justifique a partir de um requisito (EXERCICIO.md:289).
-- O mês tem 5.000 tickets: 34 lotes de 150, de ~10 s cada (~6 min em sequência). Ninguém está esperando, e o painel não expõe callback (EXERCICIO.md:143).
+- Sobreviver a um reinício da aplicação com tarefas em andamento está fora de escopo no enunciado; deduplicar pedidos iguais também (enunciado, "Fora de escopo").
+- Cada serviço novo no compose exige um ADR que o justifique a partir de um requisito (enunciado, "Restrições").
+- O mês tem 5.000 tickets: 34 lotes de 150, de ~10 s cada (~6 min em sequência). Ninguém está esperando, e o painel não expõe callback (enunciado, "O contrato do helpdesk").
 - A agregação dos temas (contagens e os 3 primeiros exemplos de cada tema) depende da ordem em que os lotes são somados.
 
 ## Opções consideradas

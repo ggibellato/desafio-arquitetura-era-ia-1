@@ -71,7 +71,7 @@ def classify_ticket(ticket: TicketInput) -> Classification:
 
 
 def sse(dados: dict, evento: str | None = None) -> str:
-    """Um evento Server-Sent Events (EXERCICIO.md, Contratos sugeridos)."""
+    """Um evento Server-Sent Events (enunciado, "Contratos sugeridos")."""
     linha = json.dumps(dados, ensure_ascii=False)
     return (f"event: {evento}\n" if evento else "") + f"data: {linha}\n\n"
 

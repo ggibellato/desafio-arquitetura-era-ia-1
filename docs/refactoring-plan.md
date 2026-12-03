@@ -22,7 +22,7 @@ O que a métrica mostra, junto com o diagnóstico do README: todas as features d
 
 ## Componentes-alvo
 
-1. **`llm`**: alvo principal. Está na zona de dor e é o componente que vai falar com o gateway, por isso não pode ser exceção (EXERCICIO.md:213, 385).
+1. **`llm`**: alvo principal. Está na zona de dor e é o componente que vai falar com o gateway, por isso não pode ser exceção (enunciado, requisito 3 e "Critérios de Aceite").
 2. **`config`**: está na zona de dor e concentra o que mais muda (provider, modelo, chaves). Não é estável por natureza.
 3. **Features** (`classification`, `extraction`, `suggestion`, `report`): não estão na zona, mas mudam de dependência: deixam de importar `llm` e `config` e passam a depender de uma porta.
 4. **`main`**: passa a ser o ponto de composição da aplicação.
@@ -37,7 +37,7 @@ Fora dos alvos:
 ### `llm` → porta + adaptador (inverter a dependência, aumentar A)
 
 - Criar uma **porta**: um `typing.Protocol` com a operação que as features precisam ("completar uma tarefa com uma capacidade lógica e devolver o texto"). As features passam a depender dessa abstração, e não de um SDK.
-- Criar um **adaptador do gateway**, concreto, que implementa a porta chamando o gateway com o nome lógico e a chave do gateway. É o **único** componente de `app/` que conhece o cliente do gateway (EXERCICIO.md:386). Usa o SDK `openai` com `max_retries=0` e timeout explícito: retry e fallback ficam só no gateway (ver Revisão 1).
+- Criar um **adaptador do gateway**, concreto, que implementa a porta chamando o gateway com o nome lógico e a chave do gateway. É o **único** componente de `app/` que conhece o cliente do gateway (enunciado, "Critérios de Aceite"). Usa o SDK `openai` com `max_retries=0` e timeout explícito: retry e fallback ficam só no gateway (ver Revisão 1).
 - `llm` deixa de existir quando a última feature migrar (refatoração com o agente, até a `v2-decoupled`). Até lá, convive com a porta.
 - Efeito esperado: porta com A = 1, I = 0, D = 0 (abstrata e estável, como deve ser quem tem muitos dependentes). O adaptador não pode cair na zona.
 
@@ -45,7 +45,7 @@ Fora dos alvos:
 
 - O ponto de composição (`main.py`) lê o ambiente (URL e chave do gateway, caminho do arquivo de tickets) e entrega esses valores por construtor ou parâmetro a quem precisa: o adaptador e a leitura de tickets.
 - Cada constante vai para quem a usa: o tamanho do lote (`TICKETS_PER_CALL`) para `report`; o limite de tokens de saída para o adaptador.
-- Os nomes de modelo físico e as chaves dos providers saem de `app/` e vão para o gateway (EXERCICIO.md:237-238). Cada feature conhece só o **nome lógico** da sua capacidade, que é parte do que ela é. Os nomes estão no ADR 0003.
+- Os nomes de modelo físico e as chaves dos providers saem de `app/` e vão para o gateway (enunciado, requisito 5). Cada feature conhece só o **nome lógico** da sua capacidade, que é parte do que ela é. Os nomes estão no ADR 0003.
 - Efeito esperado: `config` some do gráfico; ninguém mais depende de um módulo de configuração concreto.
 
 ### Features → dependem da porta (inverter a dependência)
@@ -66,10 +66,10 @@ A `v2-decoupled` está pronta quando, ao mesmo tempo:
 
 1. **Métrica:** `python metrics/coupling.py app/helpdesk --name v2-decoupled` não mostra nenhum componente na zona de dor (A < 0,5, I < 0,5 e D ≥ 0,5), exceto `schemas` (ADR 0001). O adaptador do gateway e as features não podem estar na zona.
 2. **Comportamento:** `pytest tests/characterization -q` passa com o compose no ar, e `git diff v1-coupled -- tests/characterization` está vazio (a suíte não foi alterada).
-3. **Componente único:** o código que chama o gateway mora em um só componente; nenhuma feature o importa, só `main` (EXERCICIO.md:386).
-4. **Gateway de fato:** `grep -rE "gpt-fake|claude-fake" app/` e `grep -rE "FAKE_OPENAI_KEY|FAKE_ANTHROPIC_KEY|sk-fake-openai|sk-ant-fake" app/` não retornam nada, e depois de `/admin/reset` cada feature gera no `/admin/calls` só modelos `large` (EXERCICIO.md:226-227).
+3. **Componente único:** o código que chama o gateway mora em um só componente; nenhuma feature o importa, só `main` (enunciado, "Critérios de Aceite").
+4. **Gateway de fato:** `grep -rE "gpt-fake|claude-fake" app/` e `grep -rE "FAKE_OPENAI_KEY|FAKE_ANTHROPIC_KEY|sk-fake-openai|sk-ant-fake" app/` não retornam nada, e depois de `/admin/reset` cada feature gera no `/admin/calls` só modelos `large` (enunciado, requisito 4).
 
-Os quatro itens são verificáveis por comando. A métrica não decide sozinha: um componente que sai da zona só porque ganhou um import sem função não conta (EXERCICIO.md:526).
+Os quatro itens são verificáveis por comando. A métrica não decide sozinha: um componente que sai da zona só porque ganhou um import sem função não conta (enunciado, "Dicas finais").
 
 ## Piloto
 
@@ -133,10 +133,10 @@ Leitura:
 
 ## Riscos e pontos de atenção
 
-- **O adaptador do gateway pode cair na zona por acidente.** Se ele não importar nenhum componente e só `main` o importar, fica Ce = 0, Ca = 1, I = 0, D = 1. Declarar explicitamente a porta que ele implementa (herdar da porta) é design legítimo, porque documenta o contrato. Acrescentar um import sem função para mexer no número não é (EXERCICIO.md:526).
+- **O adaptador do gateway pode cair na zona por acidente.** Se ele não importar nenhum componente e só `main` o importar, fica Ce = 0, Ca = 1, I = 0, D = 1. Declarar explicitamente a porta que ele implementa (herdar da porta) é design legítimo, porque documenta o contrato. Acrescentar um import sem função para mexer no número não é (enunciado, "Dicas finais").
 - **`tickets` pode entrar na zona.** Ao receber o caminho do arquivo injetado, deixa de importar `config` e vira folha concreta (Ce = 0, Ca = 1 → D = 1). Opções a avaliar com o número na mão depois do piloto: tratá-lo como adaptador de leitura atrás de uma porta (`report` depende da porta) ou outra estrutura que se justifique pelo design, e não pela fórmula.
-- **Retries multiplicados.** Se o adaptador usar um SDK para falar com o gateway, o SDK traz retries próprios, que se somam aos do gateway (EXERCICIO.md:246). Verificar no piloto, com um provider em `error_500` e o `/admin/calls`.
-- **Saídas da suíte.** Por trás de cada capacidade fica um `large`; um `mini` muda as saídas que a suíte fixou (EXERCICIO.md:227).
+- **Retries multiplicados.** Se o adaptador usar um SDK para falar com o gateway, o SDK traz retries próprios, que se somam aos do gateway (enunciado, requisito 5). Verificar no piloto, com um provider em `error_500` e o `/admin/calls`.
+- **Saídas da suíte.** Por trás de cada capacidade fica um `large`; um `mini` muda as saídas que a suíte fixou (enunciado, requisito 4).
 
 ## Revisões
 
@@ -158,7 +158,7 @@ Registro do que mudou neste plano e por quê, com base no piloto e nas mediçõe
 
 - **Plano original:** risco de o adaptador cair na zona por acidente; a sugestão era declarar a porta que ele implementa.
 - **O que o piloto mostrou:** declarando a porta, o adaptador fica em I = 0,50, D = 0,50, exatamente na fronteira (fora da zona porque I não é < 0,5). É a forma natural de um adaptador que só `main` monta: Ca = 1 (o ponto de composição) e Ce = 1 (a porta). `tickets` está na mesma posição hoje.
-- **Mudança:** a fronteira é o estado esperado para o adaptador e para `tickets` (quando virar adaptador de leitura atrás de uma porta, na refatoração com o agente). Não vamos buscar um D menor com imports sem função (EXERCICIO.md:526). Se a eliminação de `config` levar `tickets` para dentro da zona, a saída é a porta de leitura, que o deixa na mesma posição do adaptador do gateway.
+- **Mudança:** a fronteira é o estado esperado para o adaptador e para `tickets` (quando virar adaptador de leitura atrás de uma porta, na refatoração com o agente). Não vamos buscar um D menor com imports sem função (enunciado, "Dicas finais"). Se a eliminação de `config` levar `tickets` para dentro da zona, a saída é a porta de leitura, que o deixa na mesma posição do adaptador do gateway.
 
 ## Handoff para o agente
 

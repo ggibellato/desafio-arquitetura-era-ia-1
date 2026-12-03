@@ -38,7 +38,7 @@ services:
       # mount de arquivo único continuaria apontando para o antigo (o restart falha).
       - ./gateway:/etc/litellm:ro
     environment:
-      # As chaves dos providers vivem só aqui (EXERCICIO.md:238).
+      # As chaves dos providers vivem só aqui (enunciado, requisito 5).
       FAKE_OPENAI_KEY: ${FAKE_OPENAI_KEY}
       FAKE_ANTHROPIC_KEY: ${FAKE_ANTHROPIC_KEY}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
