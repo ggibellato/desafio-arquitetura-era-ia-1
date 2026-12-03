@@ -339,7 +339,7 @@ curl -s -X POST localhost:8000/tickets/classification \
 # 200 {"ticket_id":"TK-00042","category":"delivery","priority":"high"}
 ```
 
-- Modo normal: ~1,1–1,2 s (limite: 3 s). Cerca de 1 chamada em 30 leva ~3,5 s: o provider simulado segura a resposta de inferência por ~2,4 s mais ou menos a cada 30 s, fora do `duration_ms` que ele mesmo registra. A pausa aparece igual chamando o provider direto, sem gateway nem aplicação, inclusive pelo IP; não aparece no `/health` de nenhum serviço. Como `provider-fake/` não pode ser alterado e um timeout agressivo só trocaria a pausa por chamadas pagas em dobro, a cauda foi aceita ([ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md)).
+- Modo normal: ~1,1–1,2 s (limite: 3 s). Cerca de 1 chamada em 30 leva de ~3,5 a ~4,7 s: o provider simulado segura a resposta de inferência por ~2,4 a ~3,6 s mais ou menos a cada 30 s, fora do `duration_ms` que ele mesmo registra. A pausa aparece igual chamando o provider direto, sem gateway nem aplicação, inclusive pelo IP; não aparece no `/health` de nenhum serviço. Como `provider-fake/` não pode ser alterado e um timeout agressivo só trocaria a pausa por chamadas pagas em dobro, a cauda foi aceita ([ADR 0010](docs/adr/0010-modo-de-execucao-por-feature.md)).
 - Primário travado: ~6 s pelo fallback técnico. Os dois `large` travados: ~11 s pelo modelo fraco.
 - Sem nenhum modelo, ou com o gateway sem responder: `503` `{"detail": "Nenhum modelo de IA disponível para atender o pedido agora. Tente novamente em instantes."}` em até ~13 s. A aplicação dá no máximo 12 s ao gateway em F1 e F4; borda, rede e requisição somam ~1 s.
 
@@ -446,7 +446,7 @@ docker inspect -f '{{.State.StartedAt}}' $(docker compose ps -q app)   # igual: 
 
 O que saber antes de trocar:
 
-- **Janela durante o reinício.** Enquanto o gateway reinicia, as features que chamam modelo respondem `500` pela borda (medido em três trocas: de 6 a 8 respostas `500` seguidas, durante 7 a 9 s, até o gateway voltar a responder). Faça a troca fora do horário de pico ou aceite essa janela; o tratamento de falha do gateway por feature entra com as decisões de resiliência e de modo de execução.
+- **Janela durante o reinício.** Enquanto o gateway reinicia, as features síncronas respondem `503` pela borda, com o corpo da falha explícita (`{"detail": "Nenhum modelo de IA disponível ..."}`), até o gateway voltar: medido em quatro trocas, de 7 a 8 respostas `503` em 7,6 a 8,6 s. A F2 também responde `503` antes de abrir o stream, e um relatório da F3 em andamento pode terminar em `failed` se um lote cair nessa janela. Faça a troca fora do horário de pico ou aceite essa janela.
 - **Trocar por configuração não é trocar sem consequência.** Com `order-extraction` apontando para `gpt-fake-mini`, a suíte de caracterização reprova no ticket que tem uma nota fiscal antes do pedido: o `mini` devolve o número da nota no lugar do pedido, e a resposta continua com formato válido. A troca é barata de fazer; a qualidade de cada modelo em cada tarefa precisa ser conferida antes (a suíte e o `/admin/calls` são o jeito de fazer isso).
 
 ## Roteiro de governança
